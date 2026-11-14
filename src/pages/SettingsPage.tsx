@@ -1,0 +1,98 @@
+import { useState, type FormEvent } from 'react';
+import { Loader2 } from 'lucide-react';
+import { USE_MOCKS, saveSettings } from '../api/client';
+import { SavedNote, SectionCard } from '../components/FormBits';
+import { useSettings } from '../context/SettingsContext';
+import type { UserSettings } from '../types';
+
+export function SettingsPage() {
+  const { settings, setSettings } = useSettings();
+  const [draft, setDraft] = useState<UserSettings>(settings);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const set = <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => {
+    setSaved(false);
+    setDraft((d) => ({ ...d, [key]: value }));
+  };
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await saveSettings(draft);
+      setSettings(draft);
+      setSaved(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="page page-narrow" onSubmit={onSubmit}>
+      <header className="page-header">
+        <h1>Settings</h1>
+        <p className="page-subtitle">Control how searches run and how the app looks.</p>
+      </header>
+
+      <SectionCard title="Search" description="How many results each search fetches.">
+        <div className="form-grid">
+          <NumberField label="Jobs per search" min={1} max={100} value={draft.jobsPerSearch} onChange={(v) => set('jobsPerSearch', v)} />
+          <NumberField label="Pages per search" min={1} max={10} value={draft.pagesPerSearch} onChange={(v) => set('pagesPerSearch', v)} />
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        title="Ratings"
+        description="Jobs above the fraud limit or below the match minimum are skipped, and no resume or cover letter is created for them."
+      >
+        <div className="form-grid">
+          <RangeField label="Highest fraud likelihood allowed" value={draft.maxFraudRating} onChange={(v) => set('maxFraudRating', v)} />
+          <RangeField label="Lowest resume match allowed" value={draft.minMatchRating} onChange={(v) => set('minMatchRating', v)} />
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Appearance">
+        <div className="segmented" role="radiogroup" aria-label="Theme">
+          {(['system', 'light', 'dark'] as const).map((t) => (
+            <label key={t} className={draft.theme === t ? 'active' : ''}>
+              <input type="radio" name="theme" value={t} checked={draft.theme === t} onChange={() => set('theme', t)} />
+              {t[0]!.toUpperCase() + t.slice(1)}
+            </label>
+          ))}
+        </div>
+      </SectionCard>
+
+      <SectionCard title="About">
+        <p className="muted">
+          Data source: {USE_MOCKS ? 'mock data (set VITE_USE_MOCKS=false to use the backend)' : import.meta.env.VITE_API_URL ?? 'http://localhost:4000'}
+        </p>
+      </SectionCard>
+
+      <div className="form-actions">
+        <SavedNote show={saved} />
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy && <Loader2 size={16} className="spin" />} Save settings
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function NumberField({ label, value, onChange, min, max }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number }) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <input type="number" min={min} max={max} value={value} onChange={(e) => onChange(Math.min(max, Math.max(min, Number(e.target.value) || min)))} />
+    </label>
+  );
+}
+
+function RangeField({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}: <strong>{value}%</strong></span>
+      <input type="range" min={0} max={100} step={5} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}

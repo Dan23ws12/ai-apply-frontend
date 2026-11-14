@@ -1,0 +1,48 @@
+import type { DatePostedRange, JobLocationType, JobType, SearchWebsite } from './types';
+
+export const APP_NAME = 'AI Job Apply';
+
+export interface Option<T extends string> {
+  value: T;
+  label: string;
+}
+
+/** Job search websites the app can send queries to. Add new sites here. */
+export const WEBSITE_OPTIONS: Option<SearchWebsite>[] = [
+  { value: 'LINKEDIN', label: 'LinkedIn' },
+  { value: 'GLASSDOOR', label: 'Glassdoor' },
+  { value: 'INDEED', label: 'Indeed' },
+];
+
+export const DATE_POSTED_OPTIONS: (Option<DatePostedRange> & { days: number | null })[] = [
+  { value: 'PAST_WEEK', label: 'Past week', days: 7 },
+  { value: 'PAST_2_WEEKS', label: 'Past 2 weeks', days: 14 },
+  { value: 'PAST_MONTH', label: 'Past month', days: 30 },
+  { value: 'ALL_TIME', label: 'All time', days: null },
+];
+
+export const WORK_MODEL_OPTIONS: Option<JobLocationType>[] = [
+  { value: 'HYBRID', label: 'Hybrid' },
+  { value: 'REMOTE', label: 'Remote' },
+  { value: 'ON_SITE', label: 'On-site' },
+];
+
+export const EMPLOYMENT_TYPE_OPTIONS: Option<JobType>[] = [
+  { value: 'FULL_TIME', label: 'Permanent (full-time)' },
+  { value: 'PART_TIME', label: 'Part-time' },
+  { value: 'CONTRACT', label: 'Contract' },
+  { value: 'TEMPORARY', label: 'Temporary' },
+  { value: 'INTERNSHIP', label: 'Internship' },
+];
+
+/**
+ * Rating colour bands.
+ * Fraud: the backend skips jobs rated 80+, so 80+ is red.
+ * Match: 65+ is a strong match (the backend's example minMatchRating).
+ */
+export const FRAUD_BANDS = { greenMax: 35, yellowMax: 79 };
+export const MATCH_BANDS = { greenMin: 65, yellowMin: 40 };
+
+export function labelFor<T extends string>(options: Option<T>[], value: T): string {
+  return options.find((o) => o.value === value)?.label ?? value;
+}

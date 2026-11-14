@@ -1,0 +1,58 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppLayout, AuthLayout } from './components/Layout';
+import { AuthProvider } from './context/AuthContext';
+import { JobsProvider } from './context/JobsContext';
+import { SettingsProvider } from './context/SettingsContext';
+import { LoginPage, ResetPasswordPage, SignUpPage } from './pages/AuthPages';
+import { DashboardPage } from './pages/DashboardPage';
+import { JobApplicationsPage } from './pages/JobApplicationsPage';
+import { JobDetailPage } from './pages/JobDetailPage';
+import { JobSearchPage } from './pages/JobSearchPage';
+import { JobSiteAccountsPage } from './pages/JobSiteAccountsPage';
+import { ProfilePage } from './pages/ProfilePage';
+import { SavedJobsPage } from './pages/SavedJobsPage';
+import { SettingsPage } from './pages/SettingsPage';
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <SettingsProvider>
+        <JobsProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route element={<AuthLayout />}>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/signup" element={<SignUpPage />} />
+              </Route>
+              {/* Reachable whether or not the user is signed in (e.g. from an emailed link). */}
+              <Route path="/reset-password" element={<ResetPasswordShell />} />
+
+              <Route element={<AppLayout />}>
+                <Route index element={<JobSearchPage />} />
+                <Route path="/jobs/:jobId" element={<JobDetailPage />} />
+                <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/saved-jobs" element={<SavedJobsPage />} />
+                <Route path="/applications" element={<JobApplicationsPage />} />
+                <Route path="/applications/:jobId" element={<JobApplicationsPage />} />
+                <Route path="/job-site-accounts" element={<JobSiteAccountsPage />} />
+                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+              </Route>
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </JobsProvider>
+      </SettingsProvider>
+    </AuthProvider>
+  );
+}
+
+function ResetPasswordShell() {
+  return (
+    <div className="auth-shell">
+      <div className="auth-card">
+        <ResetPasswordPage />
+      </div>
+    </div>
+  );
+}
