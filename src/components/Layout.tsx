@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { BriefcaseBusiness, Menu } from 'lucide-react';
+import { AlertCircle, BriefcaseBusiness, Menu, X } from 'lucide-react';
 import { APP_NAME } from '../constants';
 import { useAuth } from '../context/AuthContext';
+import { useJobs } from '../context/JobsContext';
 import { Sidebar } from './Sidebar';
 
 /** Shell for signed-in pages: left sidebar + page content. Redirects to /login when signed out. */
@@ -10,6 +11,7 @@ export function AppLayout() {
   const { user } = useAuth();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { error, clearError } = useJobs();
 
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
 
@@ -24,6 +26,14 @@ export function AppLayout() {
       <div className="scrim" onClick={() => setMobileOpen(false)} />
       <Sidebar onNavigate={() => setMobileOpen(false)} />
       <main className="main">
+        {error && (
+          <div className="page-banner">
+            <p className="banner banner-error" role="alert">
+              <AlertCircle size={16} /> <span>{error}</span>
+              <button type="button" className="icon-btn banner-close" aria-label="Dismiss" onClick={clearError}><X size={16} /></button>
+            </p>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

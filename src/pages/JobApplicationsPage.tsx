@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import {
-  CheckCircle2, Download, ExternalLink, FileText, Loader2, Send, Sparkles, Upload, X, FileCheck2,
+  AlertCircle, CheckCircle2, Download, ExternalLink, FileCheck2, FileText, Loader2, RotateCcw, Send, Sparkles, Upload, X,
 } from 'lucide-react';
-import { getDocuments } from '../api/client';
+import { UPLOAD_ACCEPT, USE_MOCKS, generateDocuments, getDocuments, removeUploadedDocument, uploadDocument } from '../api/client';
 import { DocumentLink, downloadDocument } from '../components/DocumentLink';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
 import { WEBSITE_OPTIONS, labelFor } from '../constants';
 import { useJobs } from '../context/JobsContext';
-import type { ApplicationDocuments, GeneratedDocument, Job } from '../types';
+import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job } from '../types';
 import { formatDate } from '../utils/format';
 import { useJob } from './JobDetailPage';
 
@@ -84,63 +84,77 @@ export function JobApplicationsPage() {
 }
 
 function AppliedJobsTable() {
-  const { appliedJobs } = useJobs();
+  const { appliedJobs, refreshApplied } = useJobs();
+  const [error, setError] = useState<string | null>(null);
+
+  // Document links from the backend expire after a while, so reload the list when the table is shown.
+  useEffect(() => {
+    refreshApplied().catch((err) => setError(err instanceof Error ? err.message : 'Could not load applied jobs'));
+  }, [refreshApplied]);
+
+  const errorBanner = error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>;
 
   if (appliedJobs.length === 0) {
     return (
-      <div className="empty-state">
-        <FileCheck2 size={36} />
-        <h2>No applications yet</h2>
-        <p>Jobs you apply to will appear here with the resume and cover letter you used.</p>
-        <Link to="/" className="btn btn-secondary">Search jobs</Link>
-      </div>
+      <>
+        {errorBanner}
+        <div className="empty-state">
+          <FileCheck2 size={36} />
+          <h2>No applications yet</h2>
+          <p>Jobs you apply to will appear here with the resume and cover letter you used.</p>
+          <Link to="/" className="btn btn-secondary">Search jobs</Link>
+        </div>
+      </>
     );
   }
 
   return (
-    <div className="card table-wrap">
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Company</th>
-            <th>Position</th>
-            <th>Location</th>
-            <th>Website</th>
-            <th>Applied on</th>
-            <th>Fraud</th>
-            <th>Match</th>
-            <th>Resume</th>
-            <th>Cover letter</th>
-            <th>Job post</th>
-          </tr>
-        </thead>
-        <tbody>
-          {appliedJobs.map(({ job, appliedAt, documents }) => (
-            <tr key={job.id}>
-              <td>
-                <div className="table-company">
-                  <CompanyLogo name={job.companyName} url={job.companyLogoUrl} size={28} />
-                  {job.companyName}
-                </div>
-              </td>
-              <td><Link to={`/jobs/${job.id}`} className="link">{job.positionName}</Link></td>
-              <td>{job.location}</td>
-              <td>{labelFor(WEBSITE_OPTIONS, job.website)}</td>
-              <td>{formatDate(appliedAt)}</td>
-              <td><RatingBadge kind="fraud" value={job.fraudRating} /></td>
-              <td><RatingBadge kind="match" value={job.matchRating} /></td>
-              <td><DocumentLink doc={documents.resume}><FileText size={14} /> Resume</DocumentLink></td>
-              <td><DocumentLink doc={documents.coverLetter}><FileText size={14} /> Cover letter</DocumentLink></td>
-              <td>
-                <a href={job.applyUrl} target="_blank" rel="noopener noreferrer" className="link">
-                  Open <ExternalLink size={12} />
-                </a>
-              </td>
+    <>
+      {errorBanner}
+      <div className="card table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Company</th>
+              <th>Position</th>
+              <th>Location</th>
+              <th>Website</th>
+              <th>Applied on</th>
+              <th>Fraud</th>
+              <th>Match</th>
+              <th>Resume</th>
+              <th>Cover letter</th>
+              <th>Job post</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {appliedJobs.map(({ job, appliedAt, documents }) => (
+              <tr key={job.id}>
+                <td>
+                  <div className="table-company">
+                    <CompanyLogo name={job.companyName} url={job.companyLogoUrl} size={28} />
+                    {job.companyName}
+                  </div>
+                </td>
+                <td><Link to={`/jobs/${job.id}`} className="link">{job.positionName}</Link></td>
+                <td>{job.location || '—'}</td>
+                <td>{labelFor(WEBSITE_OPTIONS, job.website)}</td>
+                <td>{formatDate(appliedAt)}</td>
+                <td><RatingBadge kind="fraud" value={job.fraudRating} /></td>
+                <td><RatingBadge kind="match" value={job.matchRating} /></td>
+                <td>{documents.resume ? <DocumentLink doc={documents.resume}><FileText size={14} /> Resume</DocumentLink> : '—'}</td>
+                <td>{documents.coverLetter ? <DocumentLink doc={documents.coverLetter}><FileText size={14} /> Cover letter</DocumentLink> : '—'}</td>
+                <td>
+                  <a href={job.applyUrl} target="_blank" rel="noopener noreferrer" className="link">
+                    Open <ExternalLink size={12} />
+                  </a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -150,6 +164,11 @@ function ApplicationWorkspace({ job }: { job: Job }) {
   const [docs, setDocs] = useState<ApplicationDocuments | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [generating, setGenerating] = useState(false);
+
+  const load = () =>
+    getDocuments(job).then(setDocs, (e) => setError(e instanceof Error ? e.message : 'Could not load documents'));
 
   useEffect(() => {
     let cancelled = false;
@@ -162,13 +181,38 @@ function ApplicationWorkspace({ job }: { job: Job }) {
     };
   }, [job]);
 
-  const replace = (kind: keyof ApplicationDocuments, doc: GeneratedDocument) =>
-    setDocs((d) => (d ? { ...d, [kind]: doc } : d));
+  const missing = docs !== null && (!docs.resume || !docs.coverLetter);
+
+  const generate = async () => {
+    setGenerating(true);
+    setError(null);
+    try {
+      await generateDocuments(job.id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not create the documents');
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const apply = () => {
     // TODO: once auto-fill is wired up, call POST /api/jobs/:id/autofill so the form opens pre-filled.
     window.open(job.applyUrl, '_blank', 'noopener,noreferrer');
     setConfirming(true);
+  };
+
+  const confirmApplied = async () => {
+    if (!docs) return;
+    setApplying(true);
+    setError(null);
+    try {
+      await markApplied(job, docs);
+      navigate('/applications');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not mark the job as applied');
+      setApplying(false);
+    }
   };
 
   return (
@@ -177,7 +221,7 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         <CompanyLogo name={job.companyName} url={job.companyLogoUrl} />
         <div className="workspace-title">
           <h2>{job.positionName}</h2>
-          <p className="muted">{job.companyName} · {job.location} · via {labelFor(WEBSITE_OPTIONS, job.website)}</p>
+          <p className="muted">{job.companyName}{job.location ? ` · ${job.location}` : ''} · via {labelFor(WEBSITE_OPTIONS, job.website)}</p>
         </div>
         <div className="job-ratings">
           <RatingBadge kind="fraud" value={job.fraudRating} />
@@ -197,46 +241,98 @@ function ApplicationWorkspace({ job }: { job: Job }) {
           </span>
           <div className="banner-actions">
             <button type="button" className="btn btn-secondary" onClick={() => setConfirming(false)}>Not yet</button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                markApplied(job, docs);
-                navigate('/applications');
-              }}
-            >
-              <CheckCircle2 size={16} /> I applied
+            <button type="button" className="btn btn-primary" onClick={confirmApplied} disabled={applying}>
+              {applying ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} I applied
             </button>
           </div>
         </div>
       )}
 
-      {error && <p className="banner banner-error">{error}</p>}
+      {missing && (
+        <div className="banner banner-info" role="status">
+          <Sparkles size={18} />
+          <span>
+            {docs?.resume || docs?.coverLetter
+              ? 'One of the documents hasn’t been created yet.'
+              : 'No resume or cover letter has been created for this job yet. Good matches are usually prepared after they’re rated; you can create them now or upload your own.'}
+          </span>
+          <div className="banner-actions">
+            <button type="button" className="btn btn-primary" onClick={generate} disabled={generating}>
+              {generating ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
+              {generating ? 'Creating…' : 'Create with AI'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>}
 
       <div className="doc-grid">
-        <DocumentPanel title="Resume" doc={docs?.resume} onReplace={(d) => replace('resume', d)} />
-        <DocumentPanel title="Cover letter" doc={docs?.coverLetter} onReplace={(d) => replace('coverLetter', d)} />
+        <DocumentPanel
+          title="Resume"
+          kind="resume"
+          jobId={job.id}
+          loading={docs === null && !error}
+          doc={docs?.resume ?? null}
+          onChange={(d) => setDocs((cur) => (cur ? { ...cur, resume: d } : cur))}
+          onReverted={load}
+        />
+        <DocumentPanel
+          title="Cover letter"
+          kind="cover-letter"
+          jobId={job.id}
+          loading={docs === null && !error}
+          doc={docs?.coverLetter ?? null}
+          onChange={(d) => setDocs((cur) => (cur ? { ...cur, coverLetter: d } : cur))}
+          onReverted={load}
+        />
       </div>
     </div>
   );
 }
 
 function DocumentPanel({
-  title, doc, onReplace,
-}: { title: string; doc?: GeneratedDocument; onReplace: (doc: GeneratedDocument) => void }) {
+  title, kind, jobId, loading, doc, onChange, onReverted,
+}: {
+  title: string;
+  kind: DocumentKind;
+  jobId: string;
+  loading: boolean;
+  doc: GeneratedDocument | null;
+  onChange: (doc: GeneratedDocument) => void;
+  /** Called after an upload was removed, to reload the AI version. */
+  onReverted: () => void;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<'upload' | 'revert' | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const onFile = async (file: File) => {
-    const isText = file.type.startsWith('text/') || /\.(txt|md)$/i.test(file.name);
-    onReplace({
-      fileName: file.name,
-      source: 'UPLOADED',
-      mimeType: file.type,
-      url: URL.createObjectURL(file),
-      previewText: isText ? await file.text() : '',
-    });
-    // TODO(backend): upload the file and link it to the job (PATCH /api/jobs/:id/files).
+    setBusy('upload');
+    setError(null);
+    try {
+      onChange(await uploadDocument(jobId, kind, file));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed');
+    } finally {
+      setBusy(null);
+    }
   };
+
+  const revert = async () => {
+    setBusy('revert');
+    setError(null);
+    try {
+      await removeUploadedDocument(jobId, kind);
+      onReverted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove the upload');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const lower = title.toLowerCase();
 
   return (
     <section className="card doc-panel">
@@ -254,14 +350,19 @@ function DocumentPanel({
           <button type="button" className="btn btn-secondary" disabled={!doc} onClick={() => doc && downloadDocument(doc)}>
             <Download size={16} /> Download
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => inputRef.current?.click()}>
-            <Upload size={16} /> Upload new
+          <button type="button" className="btn btn-secondary" onClick={() => inputRef.current?.click()} disabled={busy !== null}>
+            {busy === 'upload' ? <Loader2 size={16} className="spin" /> : <Upload size={16} />} Upload new
           </button>
+          {doc?.source === 'UPLOADED' && !USE_MOCKS && (
+            <button type="button" className="btn btn-secondary" onClick={revert} disabled={busy !== null} title="Remove your upload and use the AI version">
+              {busy === 'revert' ? <Loader2 size={16} className="spin" /> : <RotateCcw size={16} />} Use AI version
+            </button>
+          )}
           <input
             ref={inputRef}
             type="file"
             hidden
-            accept=".pdf,.doc,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            accept={UPLOAD_ACCEPT}
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) void onFile(file);
@@ -271,9 +372,13 @@ function DocumentPanel({
         </div>
       </header>
 
+      {error && <p className="form-error" role="alert"><AlertCircle size={16} /> {error}</p>}
+
       <div className="doc-preview">
-        {!doc ? (
-          <div className="center"><Loader2 className="spin" /> <span className="muted">Generating {title.toLowerCase()}…</span></div>
+        {loading ? (
+          <div className="center"><Loader2 className="spin" /> <span className="muted">Loading {lower}…</span></div>
+        ) : !doc ? (
+          <div className="center muted">No {lower} yet. Create one with AI or upload your own (.pdf, .docx or .txt).</div>
         ) : doc.mimeType === 'application/pdf' && doc.url ? (
           <iframe src={doc.url} title={`${title} preview`} />
         ) : doc.previewText ? (

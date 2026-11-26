@@ -67,7 +67,7 @@ export function JobDetailPage() {
           <h1>{job.positionName}</h1>
           <p className="job-detail-company"><Building2 size={16} /> {job.companyName}</p>
           <div className="job-meta">
-            <span><MapPin size={14} /> {job.location}</span>
+            {job.location && <span><MapPin size={14} /> {job.location}</span>}
             <span><Calendar size={14} /> Posted {formatDate(job.postedAt)} ({formatRelative(job.postedAt)})</span>
           </div>
         </div>

@@ -7,10 +7,15 @@ import type { SearchWebsite } from '../types';
 
 /** Log in to the job search websites the app supports, so it can fill in application forms. */
 export function JobSiteAccountsPage() {
-  const [connected, setConnected] = useState<SearchWebsite[] | null>(null);
+  /** Site -> saved login email. */
+  const [connected, setConnected] = useState<Partial<Record<SearchWebsite, string>> | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    getSiteCredentials().then(setConnected, () => setConnected([]));
+    getSiteCredentials().then(setConnected, (err) => {
+      setConnected({});
+      setLoadError(err instanceof Error ? err.message : 'Could not load your saved logins');
+    });
   }, []);
 
   return (
@@ -29,6 +34,8 @@ export function JobSiteAccountsPage() {
         </span>
       </div>
 
+      {loadError && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {loadError}</p>}
+
       {connected === null ? (
         <div className="center"><Loader2 className="spin" /></div>
       ) : (
@@ -38,11 +45,11 @@ export function JobSiteAccountsPage() {
               key={site.value}
               site={site.value}
               label={site.label}
-              connected={connected.includes(site.value)}
-              onChange={(isConnected) =>
+              savedEmail={connected[site.value] ?? null}
+              onChange={(email) =>
                 setConnected((c) => {
-                  const rest = (c ?? []).filter((s) => s !== site.value);
-                  return isConnected ? [...rest, site.value] : rest;
+                  const { [site.value]: _old, ...rest } = c ?? {};
+                  return email ? { ...rest, [site.value]: email } : rest;
                 })
               }
             />
@@ -54,10 +61,11 @@ export function JobSiteAccountsPage() {
 }
 
 function SiteCard({
-  site, label, connected, onChange,
-}: { site: SearchWebsite; label: string; connected: boolean; onChange: (connected: boolean) => void }) {
+  site, label, savedEmail, onChange,
+}: { site: SearchWebsite; label: string; savedEmail: string | null; onChange: (email: string | null) => void }) {
+  const connected = savedEmail !== null;
   const [editing, setEditing] = useState(false);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(savedEmail ?? '');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +78,7 @@ function SiteCard({
       await saveSiteCredentials(site, email.trim(), password);
       setPassword('');
       setEditing(false);
-      onChange(true);
+      onChange(email.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save login');
     } finally {
@@ -80,9 +88,12 @@ function SiteCard({
 
   const disconnect = async () => {
     setBusy(true);
+    setError(null);
     try {
       await removeSiteCredentials(site);
-      onChange(false);
+      onChange(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove the login');
     } finally {
       setBusy(false);
     }
@@ -94,7 +105,7 @@ function SiteCard({
         <div>
           <h2>{label}</h2>
           {connected ? (
-            <span className="status status-ok"><CheckCircle2 size={14} /> Connected</span>
+            <span className="status status-ok"><CheckCircle2 size={14} /> Connected as {savedEmail}</span>
           ) : (
             <span className="status">Not connected</span>
           )}
@@ -114,6 +125,8 @@ function SiteCard({
           )
         )}
       </div>
+
+      {!editing && error && <p className="form-error" role="alert"><AlertCircle size={16} /> {error}</p>}
 
       {editing && (
         <form className="site-form" onSubmit={onSubmit}>

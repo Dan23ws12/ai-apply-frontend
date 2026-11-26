@@ -1,15 +1,23 @@
 import { useState, type FormEvent } from 'react';
-import { Loader2 } from 'lucide-react';
-import { USE_MOCKS, saveSettings } from '../api/client';
+import { AlertCircle, Loader2 } from 'lucide-react';
+import { SETTINGS_LIMITS, USE_MOCKS, saveSettings } from '../api/client';
 import { SavedNote, SectionCard } from '../components/FormBits';
-import { useSettings } from '../context/SettingsContext';
+import { DEFAULT_SETTINGS, useSettings } from '../context/SettingsContext';
 import type { UserSettings } from '../types';
 
 export function SettingsPage() {
+  const { loading } = useSettings();
+  // Wait for the backend's copy of the search settings before showing the form.
+  if (loading) return <div className="page center"><Loader2 className="spin" /> <span className="muted">Loading settings…</span></div>;
+  return <SettingsForm />;
+}
+
+function SettingsForm() {
   const { settings, setSettings } = useSettings();
   const [draft, setDraft] = useState<UserSettings>(settings);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const set = <K extends keyof UserSettings>(key: K, value: UserSettings[K]) => {
     setSaved(false);
@@ -19,10 +27,13 @@ export function SettingsPage() {
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
       await saveSettings(draft);
       setSettings(draft);
       setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save settings');
     } finally {
       setBusy(false);
     }
@@ -35,20 +46,36 @@ export function SettingsPage() {
         <p className="page-subtitle">Control how searches run and how the app looks.</p>
       </header>
 
-      <SectionCard title="Search" description="How many results each search fetches.">
+      <SectionCard title="Search" description="How many new jobs a search saves, and how many result pages (about 10 jobs each) it asks the job search API for. More pages use more API credits.">
         <div className="form-grid">
-          <NumberField label="Jobs per search" min={1} max={100} value={draft.jobsPerSearch} onChange={(v) => set('jobsPerSearch', v)} />
-          <NumberField label="Pages per search" min={1} max={10} value={draft.pagesPerSearch} onChange={(v) => set('pagesPerSearch', v)} />
+          <NumberField label="Jobs per search" min={SETTINGS_LIMITS.jobsPerSearch.min} max={SETTINGS_LIMITS.jobsPerSearch.max} value={draft.jobsPerSearch} onChange={(v) => set('jobsPerSearch', v)} />
+          <NumberField label="Pages per search" min={SETTINGS_LIMITS.pagesPerSearch.min} max={SETTINGS_LIMITS.pagesPerSearch.max} value={draft.pagesPerSearch} onChange={(v) => set('pagesPerSearch', v)} />
         </div>
       </SectionCard>
 
       <SectionCard
         title="Ratings"
-        description="Jobs above the fraud limit or below the match minimum are skipped, and no resume or cover letter is created for them."
+        description="Default limits for your saved searches: jobs above the fraud limit or below the match minimum are skipped, and no resume or cover letter is created for them. Kept in this browser."
       >
         <div className="form-grid">
           <RangeField label="Highest fraud likelihood allowed" value={draft.maxFraudRating} onChange={(v) => set('maxFraudRating', v)} />
           <RangeField label="Lowest resume match allowed" value={draft.minMatchRating} onChange={(v) => set('minMatchRating', v)} />
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Currency" description="Spending is shown in Canadian dollars. US-dollar costs are converted with this rate.">
+        <div className="form-grid">
+          <label className="field">
+            <span className="field-label">1 USD = ? CAD</span>
+            <input
+              type="number"
+              min={0.5}
+              max={3}
+              step={0.01}
+              value={draft.usdToCad}
+              onChange={(e) => set('usdToCad', Number(e.target.value) || DEFAULT_SETTINGS.usdToCad)}
+            />
+          </label>
         </div>
       </SectionCard>
 
@@ -69,6 +96,7 @@ export function SettingsPage() {
         </p>
       </SectionCard>
 
+      {error && <p className="form-error" role="alert"><AlertCircle size={16} /> {error}</p>}
       <div className="form-actions">
         <SavedNote show={saved} />
         <button type="submit" className="btn btn-primary" disabled={busy}>

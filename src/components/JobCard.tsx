@@ -28,12 +28,14 @@ export function JobCard({ job, actions }: { job: Job; actions: ReactNode }) {
       <div className="job-main">
         <Link to={`/jobs/${job.id}`} state={{ job }} className="job-title">{job.positionName}</Link>
         <div className="job-meta">
-          <span><MapPin size={14} /> {job.location}</span>
+          {job.location && <span><MapPin size={14} /> {job.location}</span>}
           <span title={formatDate(job.postedAt)}><Calendar size={14} /> Posted {formatRelative(job.postedAt)}</span>
         </div>
         <div className="job-tags">
-          <span className="tag">{labelFor(WORK_MODEL_OPTIONS, job.workModel)}</span>
-          <span className="tag">{labelFor(EMPLOYMENT_TYPE_OPTIONS, job.employmentType)}</span>
+          {job.workModel !== 'UNKNOWN' && <span className="tag">{labelFor(WORK_MODEL_OPTIONS, job.workModel)}</span>}
+          {!['UNKNOWN', 'OTHER'].includes(job.employmentType) && (
+            <span className="tag">{labelFor(EMPLOYMENT_TYPE_OPTIONS, job.employmentType)}</span>
+          )}
           <span className="tag tag-muted">{labelFor(WEBSITE_OPTIONS, job.website)}</span>
         </div>
       </div>

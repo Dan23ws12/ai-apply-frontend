@@ -3,7 +3,7 @@
 
 export type SearchWebsite = 'LINKEDIN' | 'GLASSDOOR' | 'INDEED';
 export type JobLocationType = 'HYBRID' | 'REMOTE' | 'ON_SITE';
-export type JobType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'TEMPORARY' | 'INTERNSHIP';
+export type JobType = 'FULL_TIME' | 'PERMANENT' | 'PART_TIME' | 'CONTRACT' | 'TEMPORARY' | 'INTERNSHIP';
 export type DatePostedRange = 'PAST_WEEK' | 'PAST_2_WEEKS' | 'PAST_MONTH' | 'ALL_TIME';
 
 export interface User {
@@ -36,6 +36,8 @@ export interface UserSettings {
   minMatchRating: number;
   maxFraudRating: number;
   theme: 'system' | 'light' | 'dark';
+  /** Canadian dollars per US dollar, used to show spending in CAD. */
+  usdToCad: number;
 }
 
 export interface JobSearchFilters {
@@ -62,9 +64,11 @@ export interface Job {
   companyLogoUrl?: string;
   positionName: string;
   location: string;
-  workModel: JobLocationType;
-  employmentType: JobType;
-  website: SearchWebsite;
+  /** UNKNOWN when the post doesn't say. */
+  workModel: JobLocationType | 'UNKNOWN';
+  employmentType: JobType | 'OTHER' | 'UNKNOWN';
+  /** COMPANY_SITE / OTHER when the job wasn't found on a supported job board. */
+  website: SearchWebsite | 'COMPANY_SITE' | 'OTHER';
   postedAt: string; // ISO date
   salary?: string;
   description: string;
@@ -73,6 +77,10 @@ export interface Job {
   fraudRating: number | null;
   /** 1-100, higher = better match. null = skipped / not rated. */
   matchRating: number | null;
+  /** Set by the backend: the user's status for this job. */
+  applicationStatus?: string;
+  savedAt?: string | null;
+  appliedAt?: string | null;
 }
 
 export interface GeneratedDocument {
@@ -86,10 +94,13 @@ export interface GeneratedDocument {
   mimeType?: string;
 }
 
+/** null = no document yet (not generated, or the job was skipped). */
 export interface ApplicationDocuments {
-  resume: GeneratedDocument;
-  coverLetter: GeneratedDocument;
+  resume: GeneratedDocument | null;
+  coverLetter: GeneratedDocument | null;
 }
+
+export type DocumentKind = 'resume' | 'cover-letter';
 
 export interface AppliedJob {
   job: Job;

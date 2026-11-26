@@ -4,7 +4,7 @@ import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { requestPasswordReset, resetPassword } from '../api/client';
 import { PasswordField } from '../components/FormBits';
 import { useAuth } from '../context/AuthContext';
-import { validatePassword } from '../utils/validation';
+import { PASSWORD_HINT, validatePassword } from '../utils/validation';
 
 function useSubmit() {
   const [busy, setBusy] = useState(false);
@@ -101,7 +101,7 @@ export function SignUpPage() {
         <span className="field-label">Email</span>
         <input type="email" autoComplete="email" required value={form.email} onChange={(e) => set('email')(e.target.value)} />
       </label>
-      <PasswordField label="Password" autoComplete="new-password" value={form.password} onChange={set('password')} hint="At least 8 characters, with a letter and a number." />
+      <PasswordField label="Password" autoComplete="new-password" value={form.password} onChange={set('password')} hint={PASSWORD_HINT} />
       <PasswordField label="Confirm password" autoComplete="new-password" value={form.confirm} onChange={set('confirm')} />
       <ErrorText error={error} />
       <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
@@ -164,7 +164,7 @@ export function ResetPasswordPage() {
       {token ? (
         <>
           <p className="muted">Choose a new password.</p>
-          <PasswordField label="New password" autoComplete="new-password" value={password} onChange={setPassword} hint="At least 8 characters, with a letter and a number." />
+          <PasswordField label="New password" autoComplete="new-password" value={password} onChange={setPassword} hint={PASSWORD_HINT} />
           <PasswordField label="Confirm new password" autoComplete="new-password" value={confirm} onChange={setConfirm} />
         </>
       ) : (

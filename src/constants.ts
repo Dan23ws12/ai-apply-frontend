@@ -28,7 +28,8 @@ export const WORK_MODEL_OPTIONS: Option<JobLocationType>[] = [
 ];
 
 export const EMPLOYMENT_TYPE_OPTIONS: Option<JobType>[] = [
-  { value: 'FULL_TIME', label: 'Permanent (full-time)' },
+  { value: 'FULL_TIME', label: 'Full-time' },
+  { value: 'PERMANENT', label: 'Permanent' },
   { value: 'PART_TIME', label: 'Part-time' },
   { value: 'CONTRACT', label: 'Contract' },
   { value: 'TEMPORARY', label: 'Temporary' },
@@ -43,6 +44,13 @@ export const EMPLOYMENT_TYPE_OPTIONS: Option<JobType>[] = [
 export const FRAUD_BANDS = { greenMax: 35, yellowMax: 79 };
 export const MATCH_BANDS = { greenMin: 65, yellowMin: 40 };
 
-export function labelFor<T extends string>(options: Option<T>[], value: T): string {
-  return options.find((o) => o.value === value)?.label ?? value;
+/** Labels for values the backend can return that aren't filter options. */
+const EXTRA_LABELS: Record<string, string> = {
+  UNKNOWN: 'Not specified',
+  OTHER: 'Other',
+  COMPANY_SITE: 'Company site',
+};
+
+export function labelFor<T extends string>(options: Option<T>[], value: string): string {
+  return options.find((o) => o.value === value)?.label ?? EXTRA_LABELS[value] ?? value;
 }

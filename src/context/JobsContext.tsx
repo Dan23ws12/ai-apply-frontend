@@ -1,16 +1,22 @@
-import { createContext, useCallback, useContext, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import {
+  createContext, useCallback, useContext, useEffect, useMemo, useState,
+  type Dispatch, type ReactNode, type SetStateAction,
+} from 'react';
+import * as api from '../api/client';
 import type { AppliedJob, ApplicationDocuments, Job, JobSearchFilters } from '../types';
 import { WEBSITE_OPTIONS } from '../constants';
+import { useAuth } from './AuthContext';
 import { usePersistentState } from './usePersistentState';
 
 /**
- * Client-side job state: saved jobs, applied jobs, open application tabs and
- * the last search. TODO(backend): replace with API calls (job status SAVED / APPLIED).
+ * Saved jobs, applied jobs, open application tabs and the last search.
+ * Real mode: saved / applied lists come from the backend (/api/jobs/saved, /applied) and
+ * every change is sent to it. Mock mode: they are kept in this browser.
  */
 interface JobsContextValue {
   savedJobs: Job[];
   appliedJobs: AppliedJob[];
-  /** Jobs with an open tab on the Job applications page. */
+  /** Jobs with an open tab on the Job applications page (kept in this browser). */
   applicationTabs: Job[];
   isSaved: (id: string) => boolean;
   isApplied: (id: string) => boolean;
@@ -19,7 +25,12 @@ interface JobsContextValue {
   openApplicationTab: (job: Job) => void;
   closeApplicationTab: (id: string) => void;
   /** Records the application and removes the job from saved jobs and open tabs. */
-  markApplied: (job: Job, documents: ApplicationDocuments) => void;
+  markApplied: (job: Job, documents: ApplicationDocuments) => Promise<void>;
+  /** Reloads the applied list (fresh document links). */
+  refreshApplied: () => Promise<void>;
+  /** Last failed save / unsave / load, shown in a banner. */
+  error: string | null;
+  clearError: () => void;
   search: SearchState;
   setSearch: Dispatch<SetStateAction<SearchState>>;
 }
@@ -30,6 +41,8 @@ export interface SearchState {
   /** True while the "All websites" option is ticked. */
   allWebsites: boolean;
   results: Job[] | null;
+  /** Message from the backend about the last search, e.g. a backup provider was used. */
+  warning?: string;
 }
 
 export const DEFAULT_FILTERS: JobSearchFilters = {
@@ -41,22 +54,83 @@ export const DEFAULT_FILTERS: JobSearchFilters = {
 };
 
 const JobsContext = createContext<JobsContextValue | null>(null);
+const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
 export function JobsProvider({ children }: { children: ReactNode }) {
-  const [savedJobs, setSavedJobs] = usePersistentState<Job[]>('aja.savedJobs', []);
-  const [appliedJobs, setAppliedJobs] = usePersistentState<AppliedJob[]>('aja.appliedJobs', []);
+  const { user } = useAuth();
+  // Mock mode keeps these in localStorage; real mode loads them from the API (memory only).
+  const [localSaved, setLocalSaved] = usePersistentState<Job[]>('aja.savedJobs', []);
+  const [localApplied, setLocalApplied] = usePersistentState<AppliedJob[]>('aja.appliedJobs', []);
+  const [remoteSaved, setRemoteSaved] = useState<Job[]>([]);
+  const [remoteApplied, setRemoteApplied] = useState<AppliedJob[]>([]);
+  const savedJobs = api.USE_MOCKS ? localSaved : remoteSaved;
+  const appliedJobs = api.USE_MOCKS ? localApplied : remoteApplied;
+  const setSaved = api.USE_MOCKS ? setLocalSaved : setRemoteSaved;
+  const setApplied = api.USE_MOCKS ? setLocalApplied : setRemoteApplied;
+
   const [applicationTabs, setApplicationTabs] = usePersistentState<Job[]>('aja.applicationTabs', []);
+  const [error, setError] = useState<string | null>(null);
   // Search results live for the browser session only.
   const [search, setSearch] = useState<SearchState>({ query: '', filters: DEFAULT_FILTERS, allWebsites: true, results: null });
+
+  const refreshApplied = useCallback(async () => {
+    if (api.USE_MOCKS) return;
+    setRemoteApplied(await api.getAppliedJobs());
+  }, []);
+
+  // Load the lists after sign-in; clear them on sign-out.
+  useEffect(() => {
+    if (api.USE_MOCKS) return;
+    if (!user) {
+      setRemoteSaved([]);
+      setRemoteApplied([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([api.getSavedJobs(), api.getAppliedJobs()]).then(
+      ([saved, applied]) => {
+        if (cancelled) return;
+        setRemoteSaved(saved);
+        setRemoteApplied(applied);
+      },
+      (err) => !cancelled && setError(message(err, 'Could not load your saved and applied jobs')),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isSaved = useCallback((id: string) => savedJobs.some((j) => j.id === id), [savedJobs]);
   const isApplied = useCallback((id: string) => appliedJobs.some((a) => a.job.id === id), [appliedJobs]);
 
+  // Save / unsave update the list straight away and undo the change if the API call fails.
   const saveJob = useCallback(
-    (job: Job) => setSavedJobs((list) => (list.some((j) => j.id === job.id) ? list : [job, ...list])),
-    [setSavedJobs],
+    (job: Job) => {
+      setSaved((list) => (list.some((j) => j.id === job.id) ? list : [job, ...list]));
+      if (api.USE_MOCKS) return;
+      api.saveJob(job.id).then(
+        (fresh) => setRemoteSaved((list) => list.map((j) => (j.id === fresh.id ? fresh : j))),
+        (err) => {
+          setRemoteSaved((list) => list.filter((j) => j.id !== job.id));
+          setError(message(err, 'Could not save the job'));
+        },
+      );
+    },
+    [setSaved],
   );
-  const unsaveJob = useCallback((id: string) => setSavedJobs((list) => list.filter((j) => j.id !== id)), [setSavedJobs]);
+
+  const unsaveJob = useCallback(
+    (id: string) => {
+      const removed = savedJobs.find((j) => j.id === id);
+      setSaved((list) => list.filter((j) => j.id !== id));
+      if (api.USE_MOCKS) return;
+      api.unsaveJob(id).catch((err) => {
+        if (removed) setRemoteSaved((list) => [removed, ...list]);
+        setError(message(err, 'Could not remove the job from saved jobs'));
+      });
+    },
+    [savedJobs, setSaved],
+  );
 
   const openApplicationTab = useCallback(
     (job: Job) => setApplicationTabs((tabs) => (tabs.some((j) => j.id === job.id) ? tabs : [...tabs, job])),
@@ -67,25 +141,28 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     [setApplicationTabs],
   );
 
+  /** Throws if the backend refuses, so the caller can show the error where the user clicked. */
   const markApplied = useCallback(
-    (job: Job, documents: ApplicationDocuments) => {
-      setAppliedJobs((list) => [
-        { job, documents, appliedAt: new Date().toISOString() },
-        ...list.filter((a) => a.job.id !== job.id),
-      ]);
-      setSavedJobs((list) => list.filter((j) => j.id !== job.id));
+    async (job: Job, documents: ApplicationDocuments) => {
+      const entry: AppliedJob = api.USE_MOCKS
+        ? { job, documents, appliedAt: new Date().toISOString() }
+        : await api.markApplied(job.id);
+      setApplied((list) => [entry, ...list.filter((a) => a.job.id !== job.id)]);
+      setSaved((list) => list.filter((j) => j.id !== job.id));
       setApplicationTabs((tabs) => tabs.filter((j) => j.id !== job.id));
     },
-    [setAppliedJobs, setSavedJobs, setApplicationTabs],
+    [setApplied, setSaved, setApplicationTabs],
   );
+
+  const clearError = useCallback(() => setError(null), []);
 
   const value = useMemo(
     () => ({
       savedJobs, appliedJobs, applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
-      openApplicationTab, closeApplicationTab, markApplied, search, setSearch,
+      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search, setSearch,
     }),
     [savedJobs, appliedJobs, applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
-      openApplicationTab, closeApplicationTab, markApplied, search],
+      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search],
   );
   return <JobsContext.Provider value={value}>{children}</JobsContext.Provider>;
 }

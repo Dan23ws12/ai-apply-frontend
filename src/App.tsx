@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout, AuthLayout } from './components/Layout';
 import { AuthProvider } from './context/AuthContext';
@@ -12,6 +13,9 @@ import { JobSiteAccountsPage } from './pages/JobSiteAccountsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SavedJobsPage } from './pages/SavedJobsPage';
 import { SettingsPage } from './pages/SettingsPage';
+
+// Chart.js is only needed here, so this page is loaded on demand.
+const SpendingPage = lazy(() => import('./pages/SpendingPage').then((m) => ({ default: m.SpendingPage })));
 
 export default function App() {
   return (
@@ -31,6 +35,7 @@ export default function App() {
                 <Route index element={<JobSearchPage />} />
                 <Route path="/jobs/:jobId" element={<JobDetailPage />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/spending" element={<Suspense fallback={null}><SpendingPage /></Suspense>} />
                 <Route path="/saved-jobs" element={<SavedJobsPage />} />
                 <Route path="/applications" element={<JobApplicationsPage />} />
                 <Route path="/applications/:jobId" element={<JobApplicationsPage />} />

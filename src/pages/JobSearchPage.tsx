@@ -16,12 +16,18 @@ export function JobSearchPage() {
   const [error, setError] = useState<string | null>(null);
 
   const noWebsite = filters.websites.length === 0;
+  const [queryError, setQueryError] = useState<string | null>(null);
 
   const update = (patch: Partial<typeof filters>) => setSearch((s) => ({ ...s, filters: { ...s.filters, ...patch } }));
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (noWebsite) return;
+    if (query.trim().length < 2) {
+      setQueryError('Enter at least 2 characters to search.');
+      return;
+    }
+    setQueryError(null);
     const request: JobSearchRequest = {
       ...filters,
       query: query.trim().toLowerCase(),
@@ -31,8 +37,8 @@ export function JobSearchPage() {
     setLoading(true);
     setError(null);
     try {
-      const jobs = await searchJobs(request);
-      setSearch((s) => ({ ...s, results: jobs }));
+      const { jobs, warning } = await searchJobs(request);
+      setSearch((s) => ({ ...s, results: jobs, warning }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed');
     } finally {
@@ -112,6 +118,9 @@ export function JobSearchPage() {
           />
         </div>
 
+        {queryError && (
+          <p className="form-error" role="alert"><AlertCircle size={16} /> {queryError}</p>
+        )}
         {noWebsite && (
           <p className="form-error" role="alert">
             <AlertCircle size={16} /> At least one job search website must be chosen for the search.
@@ -120,6 +129,7 @@ export function JobSearchPage() {
       </form>
 
       {error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>}
+      {!loading && search.warning && <p className="banner banner-warning" role="status"><AlertCircle size={16} /> {search.warning}</p>}
 
       <section aria-live="polite" aria-busy={loading}>
         {loading ? (

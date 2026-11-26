@@ -9,8 +9,18 @@ export function downloadDocument(doc: GeneratedDocument) {
   const a = document.createElement('a');
   let revoke: string | null = null;
   if (doc.url) {
-    a.href = doc.url;
     a.download = doc.fileName;
+    if (doc.url.startsWith('blob:')) {
+      a.href = doc.url;
+    } else {
+      // Backend signed links are on another origin, where browsers ignore `download`.
+      // ?download=1 makes the backend send the file as an attachment; the new tab keeps the app open.
+      const url = new URL(doc.url);
+      url.searchParams.set('download', '1');
+      a.href = url.toString();
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
   } else {
     revoke = URL.createObjectURL(new Blob([doc.previewText], { type: 'text/plain' }));
     a.href = revoke;
