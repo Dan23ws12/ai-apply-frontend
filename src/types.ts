@@ -81,6 +81,54 @@ export interface Job {
   applicationStatus?: string;
   savedAt?: string | null;
   appliedAt?: string | null;
+  /** When your search found the job. */
+  foundAt?: string;
+  /** When you marked it "Not interested" on Past Jobs. */
+  dismissedAt?: string | null;
+  /** The search that first found the job (null for jobs found before searches were recorded). */
+  foundBy?: SearchRunRef | null;
+  /** "Rate now" is refused until this time (rating failed twice in 24 hours). */
+  ratingBlockedUntil?: string | null;
+  /** True while a rating of this job is running; "Rate now" waits for it to finish. */
+  ratingInProgress?: boolean;
+}
+
+export interface SearchRunRef {
+  id: string;
+  query: string;
+  location: string | null;
+  createdAt: string;
+}
+
+/** One past search, with its request so it can be run again. */
+export interface SearchRun extends SearchRunRef {
+  params: Partial<JobSearchRequest>;
+  resultCount: number;
+  newJobCount: number;
+}
+
+export type PastJobsSort = 'match' | 'found' | 'posted';
+
+/** Past Jobs filters: the Job Search filters, the keywords, and two extras. */
+export interface PastJobsFilters extends JobSearchFilters {
+  query: string;
+  /** Only jobs first found by this search run. '' = any. */
+  searchRunId: string;
+  unratedOnly: boolean;
+}
+
+export interface PastJobsResponse {
+  items: Job[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Jobs found before this date aren't listed. */
+  since: string;
+  windowMonths: number;
+  /** Fraud limit used: jobs rated at or above it are hidden. */
+  maxFraudRating: number;
+  /** Jobs on this filter missing a match or fraud rating. */
+  unratedCount: number;
 }
 
 export interface GeneratedDocument {

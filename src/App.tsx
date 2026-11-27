@@ -10,6 +10,7 @@ import { JobApplicationsPage } from './pages/JobApplicationsPage';
 import { JobDetailPage } from './pages/JobDetailPage';
 import { JobSearchPage } from './pages/JobSearchPage';
 import { JobSiteAccountsPage } from './pages/JobSiteAccountsPage';
+import { PastJobsPage } from './pages/PastJobsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SavedJobsPage } from './pages/SavedJobsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -37,6 +38,7 @@ export default function App() {
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/spending" element={<Suspense fallback={null}><SpendingPage /></Suspense>} />
                 <Route path="/saved-jobs" element={<SavedJobsPage />} />
+                <Route path="/past-jobs" element={<PastJobsPage />} />
                 <Route path="/applications" element={<JobApplicationsPage />} />
                 <Route path="/applications/:jobId" element={<JobApplicationsPage />} />
                 <Route path="/job-site-accounts" element={<JobSiteAccountsPage />} />

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  Bookmark, BriefcaseBusiness, ChevronUp, FileCheck2, KeyRound, LayoutDashboard, LogOut, Search, Settings, UserRound, Wallet,
+  Bookmark, BriefcaseBusiness, ChevronUp, FileCheck2, History, KeyRound, LayoutDashboard, LogOut, Search, Settings, UserRound, Wallet,
 } from 'lucide-react';
 import { APP_NAME } from '../constants';
 import { useAuth } from '../context/AuthContext';
@@ -12,6 +12,7 @@ const NAV = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/spending', label: 'Spending', icon: Wallet },
   { to: '/saved-jobs', label: 'Saved Jobs', icon: Bookmark, count: 'saved' as const },
+  { to: '/past-jobs', label: 'Past Jobs', icon: History },
   { to: '/applications', label: 'Job Applications', icon: FileCheck2, count: 'applied' as const },
   { to: '/job-site-accounts', label: 'Job Site Accounts', icon: KeyRound },
   { to: '/profile', label: 'Profile', icon: UserRound },

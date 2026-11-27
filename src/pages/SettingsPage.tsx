@@ -55,7 +55,7 @@ function SettingsForm() {
 
       <SectionCard
         title="Ratings"
-        description="Default limits for your saved searches: jobs above the fraud limit or below the match minimum are skipped, and no resume or cover letter is created for them. Kept in this browser."
+        description="Limits for jobs found by Job Search: jobs above the fraud limit are skipped, and no resume or cover letter is created for them. Past Jobs only lists jobs rated below the fraud limit. Saved searches keep their own limits."
       >
         <div className="form-grid">
           <RangeField label="Highest fraud likelihood allowed" value={draft.maxFraudRating} onChange={(v) => set('maxFraudRating', v)} />

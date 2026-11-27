@@ -1,0 +1,518 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertCircle, Clock, EyeOff, History, Loader2, RefreshCw, RotateCcw, Search, SearchX, Sparkles, Undo2 } from 'lucide-react';
+import * as api from '../api/client';
+import { ApplyButton, SaveJobButton } from '../components/JobActions';
+import { JobCard } from '../components/JobCard';
+import { JobFilters } from '../components/JobFilters';
+import { DATE_POSTED_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WEBSITE_OPTIONS, WORK_MODEL_OPTIONS } from '../constants';
+import { DEFAULT_FILTERS, useJobs } from '../context/JobsContext';
+import { useSettings } from '../context/SettingsContext';
+import type {
+  DatePostedRange, Job, JobLocationType, JobType, PastJobsFilters, PastJobsResponse, PastJobsSort, SearchRun, SearchWebsite,
+} from '../types';
+import { formatDate, formatRelative } from '../utils/format';
+
+const PAGE_SIZE = 25;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Show "Leaves this list in N days" this close to the cutoff. */
+const LEAVING_SOON_DAYS = 7;
+const ALL_WEBSITES = WEBSITE_OPTIONS.map((o) => o.value);
+
+const SORT_OPTIONS: { value: PastJobsSort; label: string }[] = [
+  { value: 'match', label: 'Best match' },
+  { value: 'found', label: 'Recently found' },
+  { value: 'posted', label: 'Recently posted' },
+];
+
+const DEFAULT_PAST_FILTERS: PastJobsFilters = {
+  ...DEFAULT_FILTERS,
+  datePosted: 'ALL_TIME',
+  query: '',
+  searchRunId: '',
+  unratedOnly: false,
+};
+
+// ---------- URL <-> filters (so reload, Back and bookmarks keep them) ----------
+
+function pick<T extends string>(value: string | null, allowed: readonly T[]): T[] {
+  return (value ?? '').split(',').filter((v): v is T => (allowed as readonly string[]).includes(v));
+}
+
+function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJobsSort } {
+  const datePosted = sp.get('datePosted');
+  const sort = sp.get('sort');
+  return {
+    filters: {
+      query: sp.get('q') ?? '',
+      location: sp.get('location') ?? '',
+      datePosted: DATE_POSTED_OPTIONS.some((o) => o.value === datePosted) ? (datePosted as DatePostedRange) : DEFAULT_PAST_FILTERS.datePosted,
+      websites: sp.has('websites') ? pick<SearchWebsite>(sp.get('websites'), ALL_WEBSITES) : ALL_WEBSITES,
+      workModels: pick<JobLocationType>(sp.get('workModels'), WORK_MODEL_OPTIONS.map((o) => o.value)),
+      employmentTypes: pick<JobType>(sp.get('employmentTypes'), EMPLOYMENT_TYPE_OPTIONS.map((o) => o.value)),
+      searchRunId: sp.get('run') ?? '',
+      unratedOnly: sp.get('unrated') === 'true',
+    },
+    sort: SORT_OPTIONS.some((o) => o.value === sort) ? (sort as PastJobsSort) : 'match',
+  };
+}
+
+function toUrl(f: PastJobsFilters, sort: PastJobsSort): URLSearchParams {
+  const sp = new URLSearchParams();
+  if (f.query) sp.set('q', f.query);
+  if (f.location) sp.set('location', f.location);
+  if (f.datePosted !== DEFAULT_PAST_FILTERS.datePosted) sp.set('datePosted', f.datePosted);
+  if (f.websites.length !== ALL_WEBSITES.length) sp.set('websites', f.websites.join(','));
+  if (f.workModels.length) sp.set('workModels', f.workModels.join(','));
+  if (f.employmentTypes.length) sp.set('employmentTypes', f.employmentTypes.join(','));
+  if (f.searchRunId) sp.set('run', f.searchRunId);
+  if (f.unratedOnly) sp.set('unrated', 'true');
+  if (sort !== 'match') sp.set('sort', sort);
+  return sp;
+}
+
+/** Returns `value` once it has stopped changing for `ms`. */
+function useDebounced<T>(value: T, ms = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return debounced;
+}
+
+const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+const runLabel =(r: { query: string; location: string | null }) => (r.location ? `${r.query} · ${r.location}` : r.query);
+
+export function PastJobsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initial = useMemo(() => readUrl(searchParams), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [filters, setFilters] = useState<PastJobsFilters>(initial.filters);
+  const [sort, setSort] = useState<PastJobsSort>(initial.sort);
+  const [allWebsites, setAllWebsites] = useState(initial.filters.websites.length === ALL_WEBSITES.length);
+
+  const { isSaved, isApplied, setSearch } = useJobs();
+  const { settings } = useSettings();
+  const navigate = useNavigate();
+
+  const [items, setItems] = useState<Job[]>([]);
+  const [meta, setMeta] = useState<Omit<PastJobsResponse, 'items'> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [runs, setRuns] = useState<SearchRun[]>([]);
+  const [rating, setRating] = useState<Set<string>>(new Set());
+  const [ratingAll, setRatingAll] = useState(false);
+  /** Last dismissed job, for Undo. */
+  const [undo, setUndo] = useState<Job | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // Text inputs wait until typing pauses; everything else applies at once.
+  const query = useDebounced(filters.query);
+  const location = useDebounced(filters.location);
+  const effective = useMemo(() => ({ ...filters, query, location }), [filters, query, location]);
+  const noWebsite = effective.websites.length === 0;
+
+  // Mirror filters and sort in the URL (replace, so typing doesn't fill the history).
+  useEffect(() => {
+    const next = toUrl(effective, sort);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
+  }, [effective, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mockOptions = useMemo(
+    () => ({ maxFraud: settings.maxFraudRating, exclude: (id: string) => isSaved(id) || isApplied(id) }),
+    [settings.maxFraudRating, isSaved, isApplied],
+  );
+  const mockRef = useRef(mockOptions);
+  mockRef.current = mockOptions;
+
+  // Load page 1 whenever the filters or sort change. A newer request wins over an older one.
+  const requestId = useRef(0);
+  useEffect(() => {
+    if (noWebsite) {
+      setItems([]);
+      setMeta(null);
+      setLoading(false);
+      return;
+    }
+    const id = ++requestId.current;
+    setLoading(true);
+    setError(null);
+    api.getPastJobs(effective, sort, 0, PAGE_SIZE, mockRef.current).then(
+      ({ items: page, ...rest }) => {
+        if (id !== requestId.current) return;
+        setItems(page);
+        setMeta(rest);
+      },
+      (err) => id === requestId.current && setError(err instanceof Error ? err.message : 'Could not load past jobs'),
+    ).finally(() => id === requestId.current && setLoading(false));
+  }, [effective, sort, noWebsite, reloadKey]);
+
+  useEffect(() => {
+    api.getSearchRuns().then(setRuns, () => setRuns([]));
+  }, []);
+
+  const loadMore = async () => {
+    if (!meta) return;
+    setLoadingMore(true);
+    try {
+      // Continue after the jobs still listed (saved and hidden jobs have left the server's list too).
+      const { items: page, ...rest } = await api.getPastJobs(effective, sort, visible.length, PAGE_SIZE, mockRef.current);
+      setItems((list) => [...list, ...page.filter((j) => !list.some((x) => x.id === j.id))]);
+      setMeta(rest);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load more jobs');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const update = (patch: Partial<PastJobsFilters>) => setFilters((f) => ({ ...f, ...patch }));
+  const isFiltered = toUrl({ ...filters, query: filters.query.trim(), location: filters.location.trim() }, 'match').toString() !== '';
+  const resetFilters = () => {
+    setFilters(DEFAULT_PAST_FILTERS);
+    setAllWebsites(true);
+  };
+
+  // Jobs saved or applied to from this page leave the list straight away.
+  const visible = items.filter((j) => !isSaved(j.id) && !isApplied(j.id));
+  const hiddenCount = items.length - visible.length;
+  const total = Math.max(0, (meta?.total ?? 0) - hiddenCount);
+
+  const dismiss = async (job: Job) => {
+    setItems((list) => list.filter((j) => j.id !== job.id));
+    setMeta((m) => (m ? { ...m, total: m.total - 1 } : m));
+    setUndo(job);
+    try {
+      await api.dismissJob(job.id);
+    } catch (err) {
+      setItems((list) => [...list, job].sort(api.comparePastJobs(sort)));
+      setMeta((m) => (m ? { ...m, total: m.total + 1 } : m));
+      setUndo(null);
+      setError(err instanceof Error ? err.message : 'Could not hide the job');
+    }
+  };
+
+  const undoDismiss = async () => {
+    const job = undo;
+    if (!job) return;
+    setUndo(null);
+    try {
+      await api.undismissJob(job.id);
+      setItems((list) => [...list, job].sort(api.comparePastJobs(sort)));
+      setMeta((m) => (m ? { ...m, total: m.total + 1 } : m));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not undo');
+    }
+  };
+
+  // Hide the Undo bar after a while.
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), 8000);
+    return () => clearTimeout(t);
+  }, [undo]);
+
+  // Jobs with a "Rate now" request running. A ref (not only state) so a fast double click can't
+  // send a second request before the button re-renders as disabled.
+  const ratingRef = useRef(new Set<string>());
+
+  const rateNow = useCallback(
+    async (job: Job) => {
+      if (ratingRef.current.has(job.id) || job.ratingInProgress) return;
+      ratingRef.current.add(job.id);
+      setRating((s) => new Set(s).add(job.id));
+      try {
+        await api.rateJob(job.id);
+        const fresh = await api.getJob(job.id);
+        if (fresh) {
+          // Rated now, so it no longer counts for "Rate all unrated".
+          if (fresh.matchRating !== null && fresh.fraudRating !== null) {
+            setMeta((m) => (m ? { ...m, unratedCount: Math.max(0, m.unratedCount - 1) } : m));
+          }
+          setItems((list) =>
+            list
+              .map((j) => (j.id === job.id ? { ...j, fraudRating: fresh.fraudRating, matchRating: fresh.matchRating } : j))
+              // A job now rated at or above the fraud limit (or skipped by it) leaves the list.
+              .filter((j) => j.id !== job.id || ((fresh.fraudRating ?? 0) < (meta?.maxFraudRating ?? 100) && fresh.applicationStatus !== 'SKIPPED'))
+              .sort(api.comparePastJobs(sort)),
+          );
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not rate the job');
+        // A failure can pause rating for this job (2 failures in 24 hours): show it on the card.
+        const fresh = await api.getJob(job.id).catch(() => null);
+        if (fresh) {
+          setItems((list) =>
+            list.map((j) =>
+              j.id === job.id ? { ...j, ratingBlockedUntil: fresh.ratingBlockedUntil ?? null, ratingInProgress: fresh.ratingInProgress ?? false } : j,
+            ),
+          );
+          // A paused job is left out of "Rate all unrated".
+          if (fresh.ratingBlockedUntil && !job.ratingBlockedUntil) {
+            setMeta((m) => (m ? { ...m, unratedCount: Math.max(0, m.unratedCount - 1) } : m));
+          }
+        }
+      } finally {
+        ratingRef.current.delete(job.id);
+        setRating((s) => {
+          const next = new Set(s);
+          next.delete(job.id);
+          return next;
+        });
+      }
+    },
+    [meta?.maxFraudRating, sort],
+  );
+
+  const rateAll = async () => {
+    if (!meta) return;
+    const n = Math.min(meta.unratedCount, 25);
+    const ok = window.confirm(
+      `Rate ${n} unrated job${n === 1 ? '' : 's'} now?\n\nEach job is tried up to 2 times if rating fails (only once if it already failed once today). Each try can use up to two AI calls (fraud check, then resume match), unless it was rated before. They are rated in the background.`,
+    );
+    if (!ok) return;
+    setRatingAll(true);
+    try {
+      const ids = await api.rateUnratedPastJobs(effective, sort);
+      const queued = new Set(ids);
+      // Show the queued jobs as being rated, and leave them out of the count until the next refresh.
+      setItems((list) => list.map((j) => (queued.has(j.id) ? { ...j, ratingInProgress: true } : j)));
+      setMeta((m) => (m ? { ...m, unratedCount: Math.max(0, m.unratedCount - ids.length) } : m));
+      setNotice(
+        ids.length
+          ? `Rating ${ids.length} job${ids.length === 1 ? '' : 's'} in the background. Refresh in a minute or two to see the ratings.`
+          : 'There were no unrated jobs that can be rated now.',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start rating');
+    } finally {
+      setRatingAll(false);
+    }
+  };
+
+  /** Puts a past search back into the Job Search form. */
+  const runAgain = (ref: NonNullable<Job['foundBy']>) => {
+    const run = runs.find((r) => r.id === ref.id);
+    const p = run?.params ?? {};
+    const websites = (p.websites?.length ? p.websites : ALL_WEBSITES) as SearchWebsite[];
+    setSearch((s) => ({
+      ...s,
+      query: p.query ?? ref.query,
+      filters: {
+        location: p.location ?? ref.location ?? '',
+        datePosted: p.datePosted ?? DEFAULT_FILTERS.datePosted,
+        websites,
+        workModels: p.workModels ?? [],
+        employmentTypes: p.employmentTypes ?? [],
+      },
+      allWebsites: websites.length === ALL_WEBSITES.length,
+      results: null,
+      warning: undefined,
+    }));
+    navigate('/');
+  };
+
+  const cardMeta = (job: Job) => {
+    const foundAt = job.foundAt ?? job.postedAt;
+    const leavesAt = new Date(foundAt);
+    leavesAt.setMonth(leavesAt.getMonth() + (meta?.windowMonths ?? api.PAST_JOBS_WINDOW_MONTHS));
+    const daysLeft = Math.ceil((leavesAt.getTime() - Date.now()) / DAY_MS);
+    const unrated = job.matchRating === null || job.fraudRating === null;
+    const busy = rating.has(job.id) || !!job.ratingInProgress;
+    const blockedUntil = job.ratingBlockedUntil && new Date(job.ratingBlockedUntil).getTime() > Date.now() ? job.ratingBlockedUntil : null;
+    return (
+      <>
+        <span title={formatDate(foundAt)}>
+          <History size={13} /> Found {formatRelative(foundAt).toLowerCase()}
+          {job.foundBy && <> by “{runLabel(job.foundBy)}”</>}
+        </span>
+        {job.foundBy && (
+          <button type="button" className="link-btn" onClick={() => runAgain(job.foundBy!)}>
+            <RotateCcw size={12} /> Run again
+          </button>
+        )}
+        {daysLeft <= LEAVING_SOON_DAYS && (
+          <span className="job-note-warn">
+            <Clock size={13} /> Leaves this list {daysLeft <= 1 ? 'tomorrow' : `in ${daysLeft} days`}
+          </span>
+        )}
+        {unrated && blockedUntil && (
+          <span className="job-note-warn" title="Rating this job failed twice in 24 hours">
+            <Clock size={13} /> Rating paused until {formatDateTime(blockedUntil)}
+          </span>
+        )}
+        {unrated && !blockedUntil && (
+          <button
+            type="button"
+            className="link-btn"
+            disabled={busy}
+            title={busy ? 'A rating of this job is running. You can try again if it fails.' : undefined}
+            onClick={() => rateNow(job)}
+          >
+            {busy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+            {busy ? 'Rating…' : 'Rate now'}
+          </button>
+        )}
+      </>
+    );
+  };
+
+  const subtitle = meta
+    ? `Jobs your searches found since ${formatDate(meta.since)} that you haven't saved or applied to, with a fraud likelihood below ${meta.maxFraudRating}%. Best matches first; unrated jobs come before very weak matches.`
+    : `Jobs your searches found in the past ${api.PAST_JOBS_WINDOW_MONTHS} months that you haven't saved or applied to.`;
+
+  return (
+    <div className="page">
+      <header className="page-header">
+        <h1>Past Jobs</h1>
+        <p className="page-subtitle">{subtitle}</p>
+      </header>
+
+      <div className="card search-form">
+        <label className="search-input">
+          <Search size={18} />
+          <input
+            type="search"
+            placeholder="Filter by title, company or words in the description"
+            aria-label="Filter past jobs"
+            value={filters.query}
+            onChange={(e) => update({ query: e.target.value })}
+          />
+        </label>
+
+        <JobFilters filters={filters} onChange={update} allWebsites={allWebsites} onAllWebsitesChange={setAllWebsites}>
+          {runs.length > 0 && (
+            <label className="field">
+              <span className="field-label">Found by search</span>
+              <select value={filters.searchRunId} onChange={(e) => update({ searchRunId: e.target.value })}>
+                <option value="">Any search</option>
+                {runs.map((r) => (
+                  <option key={r.id} value={r.id}>{runLabel(r)} ({formatDate(r.createdAt)})</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="field">
+            <span className="field-label">Sort by</span>
+            <select value={sort} onChange={(e) => setSort(e.target.value as PastJobsSort)}>
+              {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="checkbox-field">
+            <input type="checkbox" checked={filters.unratedOnly} onChange={(e) => update({ unratedOnly: e.target.checked })} />
+            Unrated only
+          </label>
+        </JobFilters>
+
+        {noWebsite && (
+          <p className="form-error" role="alert">
+            <AlertCircle size={16} /> Choose at least one job search website.
+          </p>
+        )}
+      </div>
+
+      {error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>}
+      {notice && (
+        <div className="banner banner-info" role="status">
+          <Sparkles size={16} /> <span>{notice}</span>
+          <div className="banner-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => { setNotice(null); setReloadKey((k) => k + 1); }}>
+              <RefreshCw size={16} /> Refresh
+            </button>
+          </div>
+        </div>
+      )}
+      {undo && (
+        <div className="banner banner-info" role="status">
+          <EyeOff size={16} /> <span>“{undo.positionName}” is hidden from Past Jobs.</span>
+          <div className="banner-actions">
+            <button type="button" className="btn btn-secondary" onClick={undoDismiss}><Undo2 size={16} /> Undo</button>
+          </div>
+        </div>
+      )}
+
+      <section aria-live="polite" aria-busy={loading}>
+        {loading ? (
+          <div className="job-list">
+            {[0, 1, 2].map((i) => <div key={i} className="job-card skeleton" />)}
+          </div>
+        ) : noWebsite ? null : visible.length === 0 ? (
+          isFiltered ? (
+            <div className="empty-state">
+              <SearchX size={36} />
+              <h2>No past jobs match these filters</h2>
+              <p>Try fewer filters or a longer date range.</p>
+              <button type="button" className="btn btn-secondary" onClick={resetFilters}>Reset filters</button>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <History size={36} />
+              <h2>No past jobs</h2>
+              <p>Jobs your searches find that you don't save or apply to show up here for {api.PAST_JOBS_WINDOW_MONTHS} months.</p>
+              <Link to="/" className="btn btn-secondary">Search jobs</Link>
+            </div>
+          )
+        ) : (
+          <>
+            <div className="list-toolbar">
+              <p className="result-count">{total} job{total === 1 ? '' : 's'}</p>
+              {isFiltered && <button type="button" className="link-btn" onClick={resetFilters}>Reset filters</button>}
+              <span className="spacer" />
+              {meta && !api.USE_MOCKS && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={ratingAll || meta.unratedCount === 0}
+                  title={
+                    meta.unratedCount === 0
+                      ? 'No unrated jobs can be rated now (jobs being rated, or paused after 2 failed ratings, are left out).'
+                      : 'Rate the unrated jobs on this list, up to 25 at a time.'
+                  }
+                  onClick={rateAll}
+                >
+                  {ratingAll ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
+                  Rate all unrated ({Math.min(meta.unratedCount, 25)})
+                </button>
+              )}
+            </div>
+            <div className="job-list">
+              {visible.map((job) => (
+                <JobCard
+                  key={job.id}
+                  job={job}
+                  meta={cardMeta(job)}
+                  actions={
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-icon"
+                        title="Not interested: hide this job from Past Jobs"
+                        aria-label={`Not interested in ${job.positionName}`}
+                        onClick={() => dismiss(job)}
+                      >
+                        <EyeOff size={16} />
+                      </button>
+                      <SaveJobButton job={job} />
+                      <ApplyButton job={job} />
+                    </>
+                  }
+                />
+              ))}
+            </div>
+            {meta && visible.length < total && (
+              <div className="list-footer">
+                <button type="button" className="btn btn-secondary" disabled={loadingMore} onClick={loadMore}>
+                  {loadingMore && <Loader2 size={16} className="spin" />} Load more
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

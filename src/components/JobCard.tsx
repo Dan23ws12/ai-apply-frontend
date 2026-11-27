@@ -9,8 +9,9 @@ import { CompanyLogo, RatingBadge } from './JobBits';
 /**
  * One job in a list. Clicking anywhere except the buttons opens the job's detail page.
  * `actions` holds the job-specific buttons (Save / Remove, Apply).
+ * `meta` adds a line under the job's details (e.g. "Found 3 days ago by …" on Past Jobs).
  */
-export function JobCard({ job, actions }: { job: Job; actions: ReactNode }) {
+export function JobCard({ job, actions, meta }: { job: Job; actions: ReactNode; meta?: ReactNode }) {
   const navigate = useNavigate();
   return (
     <article
@@ -38,6 +39,7 @@ export function JobCard({ job, actions }: { job: Job; actions: ReactNode }) {
           )}
           <span className="tag tag-muted">{labelFor(WEBSITE_OPTIONS, job.website)}</span>
         </div>
+        {meta && <div className="job-note">{meta}</div>}
       </div>
 
       <div className="job-ratings">
