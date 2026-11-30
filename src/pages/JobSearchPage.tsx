@@ -5,16 +5,16 @@ import { ApplyButton, SaveJobButton } from '../components/JobActions';
 import { JobCard } from '../components/JobCard';
 import { JobFilters } from '../components/JobFilters';
 import { useAuth } from '../context/AuthContext';
-import { useJobs } from '../context/JobsContext';
+import { EMPTY_SEARCH, useJobs } from '../context/JobsContext';
 import type { JobSearchRequest } from '../types';
 import { postedAfterDate } from '../utils/format';
-import { clearSearchCache, updateCachedResults, writeSearchCache } from '../utils/searchCache';
+import { clearSearchCache, readSearchCache, updateCachedResults, writeSearchCache } from '../utils/searchCache';
 
 const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 export function JobSearchPage() {
   const { user } = useAuth();
-  const { search, setSearch, resetSearch } = useJobs();
+  const { search, setSearch } = useJobs();
   const { query, filters, allWebsites, results } = search;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +29,9 @@ export function JobSearchPage() {
       (fresh) => {
         if (cancelled) return;
         if (fresh === null) {
-          resetSearch(); // the run is gone: don't keep showing it
+          // The run is gone: stop showing it, unless a newer search has replaced it meanwhile.
+          setSearch((s) => (s.runId === runId ? EMPTY_SEARCH : s));
+          if (readSearchCache(user.id)?.runId === runId) clearSearchCache();
           return;
         }
         setSearch((s) => (s.runId === runId ? { ...s, results: fresh } : s));

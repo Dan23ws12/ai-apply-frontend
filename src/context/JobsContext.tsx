@@ -60,7 +60,7 @@ export const DEFAULT_FILTERS: JobSearchFilters = {
   employmentTypes: [],
 };
 
-const EMPTY_SEARCH: SearchState = { query: '', filters: DEFAULT_FILTERS, allWebsites: true, results: null };
+export const EMPTY_SEARCH: SearchState = { query: '', filters: DEFAULT_FILTERS, allWebsites: true, results: null };
 
 /** The user's cached search (it survives a page reload), or an empty one. */
 function initialSearch(userId: string | undefined): SearchState {
