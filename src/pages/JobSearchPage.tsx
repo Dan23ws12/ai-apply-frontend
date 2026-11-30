@@ -1,18 +1,48 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AlertCircle, Loader2, Search, SearchX } from 'lucide-react';
-import { searchJobs } from '../api/client';
+import { USE_MOCKS, getSearchRunResults, searchJobs } from '../api/client';
 import { ApplyButton, SaveJobButton } from '../components/JobActions';
 import { JobCard } from '../components/JobCard';
 import { JobFilters } from '../components/JobFilters';
+import { useAuth } from '../context/AuthContext';
 import { useJobs } from '../context/JobsContext';
 import type { JobSearchRequest } from '../types';
 import { postedAfterDate } from '../utils/format';
+import { clearSearchCache, updateCachedResults, writeSearchCache } from '../utils/searchCache';
+
+const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 export function JobSearchPage() {
-  const { search, setSearch } = useJobs();
+  const { user } = useAuth();
+  const { search, setSearch, resetSearch } = useJobs();
   const { query, filters, allWebsites, results } = search;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Results shown again (after a reload, or back from a job's page): ask the backend for their
+  // current ratings and saved / applied status. The cached copy stays on screen meanwhile.
+  const { runId } = search;
+  useEffect(() => {
+    if (USE_MOCKS || !runId || !user) return;
+    let cancelled = false;
+    getSearchRunResults(runId).then(
+      (fresh) => {
+        if (cancelled) return;
+        if (fresh === null) {
+          resetSearch(); // the run is gone: don't keep showing it
+          return;
+        }
+        setSearch((s) => (s.runId === runId ? { ...s, results: fresh } : s));
+        updateCachedResults(user.id, runId, fresh);
+      },
+      () => {
+        /* keep the cached results */
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once per visit to the page
 
   const noWebsite = !allWebsites && filters.websites.length === 0;
   const [queryError, setQueryError] = useState<string | null>(null);
@@ -35,11 +65,16 @@ export function JobSearchPage() {
       location: filters.location.trim(),
       postedAfter: postedAfterDate(filters.datePosted)?.toISOString() ?? null,
     };
+    // A new search replaces the cached one; until it succeeds a reload shows an empty page.
+    clearSearchCache();
+    const submitted = { query, filters, allWebsites };
     setLoading(true);
     setError(null);
     try {
-      const { jobs, warning } = await searchJobs(request);
-      setSearch((s) => ({ ...s, results: jobs, warning }));
+      const { jobs, warning, runId: newRunId } = await searchJobs(request);
+      const savedAt = new Date().toISOString();
+      setSearch((s) => ({ ...s, results: jobs, warning, runId: newRunId, savedAt }));
+      if (user) writeSearchCache({ userId: user.id, runId: newRunId, savedAt, ...submitted, results: jobs, warning });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed');
     } finally {
@@ -111,7 +146,10 @@ export function JobSearchPage() {
           </div>
         ) : (
           <>
-            <p className="result-count">{results.length} job{results.length === 1 ? '' : 's'} found</p>
+            <p className="result-count">
+              {results.length} job{results.length === 1 ? '' : 's'} found
+              {search.savedAt && <> · Results from {timeOfDay(search.savedAt)}</>}
+            </p>
             <div className="job-list">
               {results.map((job) => (
                 <JobCard

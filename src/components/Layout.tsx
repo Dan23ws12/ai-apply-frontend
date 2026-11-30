@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AlertCircle, BriefcaseBusiness, Menu, X } from 'lucide-react';
 import { APP_NAME } from '../constants';
@@ -6,12 +6,21 @@ import { useAuth } from '../context/AuthContext';
 import { useJobs } from '../context/JobsContext';
 import { Sidebar } from './Sidebar';
 
+/** Pages that keep the Job Search results: the search page itself and job detail pages. */
+const KEEPS_SEARCH = /^\/(?:jobs\/[^/]+\/?)?$/;
+
 /** Shell for signed-in pages: left sidebar + page content. Redirects to /login when signed out. */
 export function AppLayout() {
   const { user } = useAuth();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { error, clearError } = useJobs();
+  const { error, clearError, resetSearch } = useJobs();
+
+  // The Job Search results (and their reload cache) are kept on the search page and on job
+  // detail pages opened from it; any other page drops them.
+  useEffect(() => {
+    if (!KEEPS_SEARCH.test(location.pathname)) resetSearch();
+  }, [location.pathname, resetSearch]);
 
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
 

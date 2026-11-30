@@ -272,13 +272,19 @@ export interface SearchResult {
   jobs: Job[];
   /** Something the user should know, e.g. the backup provider was used. */
   warning?: string;
+  /** The backend's search run, for loading these results again (real mode only). */
+  runId?: string;
 }
 
 /** Runs a search now. New results are rated (fraud, then match) in the background. */
 export async function searchJobs(req: JobSearchRequest): Promise<SearchResult> {
   if (!USE_MOCKS) {
     const res = await send('/api/jobs/search', json('POST', req));
-    return { jobs: await res.json(), warning: res.headers.get('X-Search-Warning') ?? undefined };
+    return {
+      jobs: await res.json(),
+      warning: res.headers.get('X-Search-Warning') ?? undefined,
+      runId: res.headers.get('X-Search-Run-Id') ?? undefined,
+    };
   }
   await delay(600);
   const words = req.query
@@ -299,6 +305,20 @@ export async function searchJobs(req: JobSearchRequest): Promise<SearchResult> {
     return true;
   });
   return { jobs };
+}
+
+/**
+ * The jobs a search run returned, in the same order, with their current ratings and status.
+ * Null when the run is gone or isn't yours. Real mode only.
+ */
+export async function getSearchRunResults(runId: string): Promise<Job[] | null> {
+  try {
+    const res = await request<{ jobs: Job[] }>(`/api/jobs/search-runs/${encodeURIComponent(runId)}/results`);
+    return res.jobs;
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 400)) return null;
+    throw err;
+  }
 }
 
 /** GET /api/jobs/:id returns the backend's full job view; this maps it to the frontend Job. */

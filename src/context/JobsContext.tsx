@@ -1,10 +1,11 @@
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useState,
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react';
 import * as api from '../api/client';
 import type { AppliedJob, ApplicationDocuments, Job, JobSearchFilters } from '../types';
 import { useAuth } from './AuthContext';
+import { clearSearchCache, readSearchCache } from '../utils/searchCache';
 import { usePersistentState } from './usePersistentState';
 
 /**
@@ -32,6 +33,8 @@ interface JobsContextValue {
   clearError: () => void;
   search: SearchState;
   setSearch: Dispatch<SetStateAction<SearchState>>;
+  /** Empties the Job Search page and its reload cache. */
+  resetSearch: () => void;
 }
 
 export interface SearchState {
@@ -42,6 +45,10 @@ export interface SearchState {
   results: Job[] | null;
   /** Message from the backend about the last search, e.g. a backup provider was used. */
   warning?: string;
+  /** Backend search run of the results (real mode), for refreshing them after a reload. */
+  runId?: string;
+  /** When the results' search ran (ISO). */
+  savedAt?: string;
 }
 
 export const DEFAULT_FILTERS: JobSearchFilters = {
@@ -52,6 +59,16 @@ export const DEFAULT_FILTERS: JobSearchFilters = {
   workModels: [],
   employmentTypes: [],
 };
+
+const EMPTY_SEARCH: SearchState = { query: '', filters: DEFAULT_FILTERS, allWebsites: true, results: null };
+
+/** The user's cached search (it survives a page reload), or an empty one. */
+function initialSearch(userId: string | undefined): SearchState {
+  const cached = readSearchCache(userId);
+  if (!cached) return EMPTY_SEARCH;
+  const { query, filters, allWebsites, results, warning, runId, savedAt } = cached;
+  return { query, filters: { ...DEFAULT_FILTERS, ...filters }, allWebsites, results, warning, runId, savedAt };
+}
 
 const JobsContext = createContext<JobsContextValue | null>(null);
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -70,8 +87,19 @@ export function JobsProvider({ children }: { children: ReactNode }) {
 
   const [applicationTabs, setApplicationTabs] = usePersistentState<Job[]>('aja.applicationTabs', []);
   const [error, setError] = useState<string | null>(null);
-  // Search results live for the browser session only.
-  const [search, setSearch] = useState<SearchState>({ query: '', filters: DEFAULT_FILTERS, allWebsites: true, results: null });
+  // The last search. Restored from sessionStorage after a page reload (utils/searchCache.ts).
+  const [search, setSearch] = useState<SearchState>(() => initialSearch(user?.id));
+  const resetSearch = useCallback(() => {
+    clearSearchCache();
+    setSearch(EMPTY_SEARCH);
+  }, []);
+  // Sign-out or another user: never show the previous user's search.
+  const searchOwner = useRef(user?.id);
+  useEffect(() => {
+    if (searchOwner.current === user?.id) return;
+    searchOwner.current = user?.id;
+    setSearch(initialSearch(user?.id));
+  }, [user?.id]);
 
   const refreshApplied = useCallback(async () => {
     if (api.USE_MOCKS) return;
@@ -159,10 +187,10 @@ export function JobsProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       savedJobs, appliedJobs, applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
-      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search, setSearch,
+      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search, setSearch, resetSearch,
     }),
     [savedJobs, appliedJobs, applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
-      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search],
+      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search, resetSearch],
   );
   return <JobsContext.Provider value={value}>{children}</JobsContext.Provider>;
 }
