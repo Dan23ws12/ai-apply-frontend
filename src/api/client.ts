@@ -31,7 +31,11 @@ const TOKEN_KEY = 'aja.token';
 export const UNAUTHORIZED_EVENT = 'aja:unauthorized';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  /**
+   * @param retryAfterSeconds From the Retry-After header on 429 (rate limited): seconds until
+   * the request can be tried again. The message already says how long to wait.
+   */
+  constructor(public status: number, message: string, public retryAfterSeconds?: number) {
     super(message);
   }
 }
@@ -72,7 +76,8 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
       tokenStore.clear();
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
-    throw new ApiError(res.status, errorMessage(body, res.status));
+    const retryAfter = Number(res.headers.get('retry-after'));
+    throw new ApiError(res.status, errorMessage(body, res.status), retryAfter > 0 ? retryAfter : undefined);
   }
   return res;
 }
