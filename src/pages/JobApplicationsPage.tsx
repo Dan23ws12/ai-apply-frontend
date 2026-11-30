@@ -3,7 +3,7 @@ import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle, CheckCircle2, Download, ExternalLink, FileCheck2, FileText, Loader2, RotateCcw, Send, Sparkles, Upload, X,
 } from 'lucide-react';
-import { UPLOAD_ACCEPT, USE_MOCKS, generateDocuments, getDocuments, removeUploadedDocument, uploadDocument } from '../api/client';
+import { ApiError, UPLOAD_ACCEPT, USE_MOCKS, generateDocuments, getDocuments, removeUploadedDocument, uploadDocument } from '../api/client';
 import { DocumentLink, downloadDocument } from '../components/DocumentLink';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
 import { useJobSites } from '../context/JobSitesContext';
@@ -167,7 +167,13 @@ function ApplicationWorkspace({ job }: { job: Job }) {
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  /** When this page's own "Create with AI" request started; null when it isn't waiting on one. */
+  const [requestedAt, setRequestedAt] = useState<number | null>(null);
+  const requesting = requestedAt !== null;
+  const requestingRef = useRef(false);
+  requestingRef.current = requesting;
+  const docsRef = useRef(docs);
+  docsRef.current = docs;
 
   const load = () =>
     getDocuments(job).then(setDocs, (e) => setError(e instanceof Error ? e.message : 'Could not load documents'));
@@ -183,18 +189,51 @@ function ApplicationWorkspace({ job }: { job: Job }) {
     };
   }, [job]);
 
+  // Being created: by this page's request, or (after a reload, or by a search run) on the server.
+  const serverGeneration = docs?.generation ?? null;
+  const inProgress = requesting || serverGeneration !== null;
+
+  // While creation runs, check back every few seconds so the documents show up when they're
+  // ready, even if the page was reloaded and is no longer waiting on the request itself.
+  useEffect(() => {
+    if (!inProgress) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      getDocuments(job).then(
+        (d) => {
+          if (cancelled) return;
+          // Creation ended without both documents, and no request of ours will report why.
+          const ended = docsRef.current?.generation && !d.generation && !requestingRef.current;
+          if (ended && (!d.resume || !d.coverLetter)) {
+            setError('The resume and cover letter weren’t created. It may have failed or hit the time limit; try again.');
+          }
+          setDocs(d);
+        },
+        () => undefined, // a missed check is retried on the next tick
+      );
+    }, GENERATION_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [inProgress, job]);
+
   const missing = docs !== null && (!docs.resume || !docs.coverLetter);
 
   const generate = async () => {
-    setGenerating(true);
+    setRequestedAt(Date.now());
     setError(null);
     try {
       await generateDocuments(job.id);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not create the documents');
+      if (e instanceof ApiError && e.reason === 'documents_in_progress') {
+        await load(); // already running (another tab or a search run): show its progress instead
+      } else {
+        setError(e instanceof Error ? e.message : 'Could not create the documents');
+      }
     } finally {
-      setGenerating(false);
+      setRequestedAt(null);
     }
   };
 
@@ -250,7 +289,13 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         </div>
       )}
 
-      {missing && (
+      {inProgress ? (
+        <GenerationProgress
+          startedAt={serverGeneration ? Date.parse(serverGeneration.startedAt) : requestedAt!}
+          deadline={serverGeneration ? Date.parse(serverGeneration.deadline) : null}
+          typicalSeconds={serverGeneration?.typicalSeconds ?? DEFAULT_TYPICAL_SECONDS}
+        />
+      ) : missing && (
         <div className="banner banner-info" role="status">
           <Sparkles size={18} />
           <span>
@@ -259,9 +304,8 @@ function ApplicationWorkspace({ job }: { job: Job }) {
               : 'No resume or cover letter has been created for this job yet. Good matches are usually prepared after they’re rated; you can create them now or upload your own.'}
           </span>
           <div className="banner-actions">
-            <button type="button" className="btn btn-primary" onClick={generate} disabled={generating}>
-              {generating ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
-              {generating ? 'Creating…' : 'Create with AI'}
+            <button type="button" className="btn btn-primary" onClick={generate}>
+              <Sparkles size={16} /> Create with AI
             </button>
           </div>
         </div>
@@ -275,6 +319,7 @@ function ApplicationWorkspace({ job }: { job: Job }) {
           kind="resume"
           jobId={job.id}
           loading={docs === null && !error}
+          locked={inProgress}
           doc={docs?.resume ?? null}
           onChange={(d) => setDocs((cur) => (cur ? { ...cur, resume: d } : cur))}
           onReverted={load}
@@ -284,6 +329,7 @@ function ApplicationWorkspace({ job }: { job: Job }) {
           kind="cover-letter"
           jobId={job.id}
           loading={docs === null && !error}
+          locked={inProgress}
           doc={docs?.coverLetter ?? null}
           onChange={(d) => setDocs((cur) => (cur ? { ...cur, coverLetter: d } : cur))}
           onReverted={load}
@@ -293,13 +339,61 @@ function ApplicationWorkspace({ job }: { job: Job }) {
   );
 }
 
+const GENERATION_POLL_MS = 4000;
+/** Used until the server's numbers arrive (DOCUMENTS_TYPICAL_SECONDS on the backend). */
+const DEFAULT_TYPICAL_SECONDS = 75;
+
+const clock = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** "Creating…" banner with a running timer, the usual duration and the time limit. */
+function GenerationProgress({ startedAt, deadline, typicalSeconds }: { startedAt: number; deadline: number | null; typicalSeconds: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const elapsed = now - startedAt;
+  const typicalMs = typicalSeconds * 1000;
+  const slow = elapsed > typicalMs;
+  const typicalText =
+    typicalSeconds < 50 ? `${typicalSeconds} seconds`
+    : typicalSeconds < 100 ? 'a minute'
+    : `${Math.round(typicalSeconds / 60)} minutes`;
+  // Fills toward the usual time, then creeps on, never quite reaching the end before it's done.
+  const fraction = slow ? Math.min(0.97, 0.85 + 0.12 * (1 - typicalMs / elapsed)) : 0.85 * (elapsed / typicalMs);
+
+  return (
+    <div className="banner banner-info generation-progress" role="status" aria-live="polite">
+      <Loader2 size={18} className="spin" />
+      <div className="generation-body">
+        <div className="generation-head">
+          <strong>Creating your resume and cover letter…</strong>
+          <span className="generation-clock" aria-label={`${clock(elapsed)} elapsed`}>{clock(elapsed)}</span>
+        </div>
+        <div className="generation-bar" aria-hidden="true"><span style={{ width: `${Math.max(3, fraction * 100)}%` }} /></div>
+        <span className="generation-note">
+          {slow ? 'Taking longer than usual. ' : `Usually takes about ${typicalText}. `}
+          {deadline !== null && `It’s stopped at ${clock(deadline - startedAt)} if it hasn’t finished. `}
+          You can leave or reload this page; the documents keep being created and show up here when ready.
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function DocumentPanel({
-  title, kind, jobId, loading, doc, onChange, onReverted,
+  title, kind, jobId, loading, locked, doc, onChange, onReverted,
 }: {
   title: string;
   kind: DocumentKind;
   jobId: string;
   loading: boolean;
+  /** While the AI is creating documents: uploads would be replaced when it finishes, so they wait. */
+  locked: boolean;
   doc: GeneratedDocument | null;
   onChange: (doc: GeneratedDocument) => void;
   /** Called after an upload was removed, to reload the AI version. */
@@ -352,11 +446,23 @@ function DocumentPanel({
           <button type="button" className="btn btn-secondary" disabled={!doc} onClick={() => doc && downloadDocument(doc)}>
             <Download size={16} /> Download
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => inputRef.current?.click()} disabled={busy !== null}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => inputRef.current?.click()}
+            disabled={busy !== null || locked}
+            title={locked ? 'Wait until the AI has finished creating the documents' : undefined}
+          >
             {busy === 'upload' ? <Loader2 size={16} className="spin" /> : <Upload size={16} />} Upload new
           </button>
           {doc?.source === 'UPLOADED' && !USE_MOCKS && (
-            <button type="button" className="btn btn-secondary" onClick={revert} disabled={busy !== null} title="Remove your upload and use the AI version">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={revert}
+              disabled={busy !== null || locked}
+              title={locked ? 'Wait until the AI has finished creating the documents' : 'Remove your upload and use the AI version'}
+            >
               {busy === 'revert' ? <Loader2 size={16} className="spin" /> : <RotateCcw size={16} />} Use AI version
             </button>
           )}

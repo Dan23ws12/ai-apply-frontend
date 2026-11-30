@@ -34,8 +34,9 @@ export class ApiError extends Error {
   /**
    * @param retryAfterSeconds From the Retry-After header on 429 (rate limited): seconds until
    * the request can be tried again. The message already says how long to wait.
+   * @param reason The API's `details.reason`, when it gives one (e.g. "documents_in_progress").
    */
-  constructor(public status: number, message: string, public retryAfterSeconds?: number) {
+  constructor(public status: number, message: string, public retryAfterSeconds?: number, public reason?: string) {
     super(message);
   }
 }
@@ -77,7 +78,9 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     const retryAfter = Number(res.headers.get('retry-after'));
-    throw new ApiError(res.status, errorMessage(body, res.status), retryAfter > 0 ? retryAfter : undefined);
+    const reason = (body as { details?: { reason?: unknown } })?.details?.reason;
+    throw new ApiError(res.status, errorMessage(body, res.status), retryAfter > 0 ? retryAfter : undefined,
+      typeof reason === 'string' ? reason : undefined);
   }
   return res;
 }
@@ -568,7 +571,8 @@ export async function generateDocuments(jobId: string): Promise<void> {
     await request(`/api/jobs/${jobId}/documents`, json('POST'));
   } catch (err) {
     // The API answers 500 "Internal server error" when its AI service can't be reached.
-    if (err instanceof ApiError && err.status >= 500) {
+    // A 504 is the creation time limit; its message says so.
+    if (err instanceof ApiError && err.status >= 500 && err.status !== 504) {
       throw new ApiError(err.status, 'The documents couldn’t be created: the AI service isn’t responding. Try again later, or upload your own.');
     }
     throw err;

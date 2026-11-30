@@ -120,6 +120,8 @@ export interface Job {
   ratingBlockedUntil?: string | null;
   /** True while a rating of this job is running; "Rate now" waits for it to finish. */
   ratingInProgress?: boolean;
+  /** True while the resume and cover letter are being created. */
+  documentsInProgress?: boolean;
 }
 
 export interface SearchRunRef {
@@ -177,6 +179,17 @@ export interface GeneratedDocument {
 export interface ApplicationDocuments {
   resume: GeneratedDocument | null;
   coverLetter: GeneratedDocument | null;
+  /** Set while the AI is creating the resume and cover letter (from the page or a search run). */
+  generation?: DocumentGeneration | null;
+}
+
+export interface DocumentGeneration {
+  /** When creation started (ISO). */
+  startedAt: string;
+  /** When the backend stops it if it hasn't finished (ISO). */
+  deadline: string;
+  /** How long it usually takes, for "usually about …". */
+  typicalSeconds: number;
 }
 
 export type DocumentKind = 'resume' | 'cover-letter';
