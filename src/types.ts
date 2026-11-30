@@ -1,7 +1,30 @@
 // Shared types. Enum values mirror the backend Prisma enums (ai-job-apply-backend/prisma/schema.prisma)
 // so search requests can be sent to the API without translation.
 
-export type SearchWebsite = 'LINKEDIN' | 'GLASSDOOR' | 'INDEED';
+/**
+ * A job site value (LINKEDIN, ZIPRECRUITER, COMPANY_SITE, ATS, ...). The list of sites and their
+ * labels comes from the backend (GET /api/job-sites, see context/JobSitesContext.tsx), so the
+ * frontend keeps no copy of it.
+ */
+export type SearchWebsite = string;
+
+/** One supported job site, as GET /api/job-sites returns it. */
+export interface JobSite {
+  value: SearchWebsite;
+  label: string;
+  /** board = job board; company = the employer's careers site or its job portal (ATS). */
+  kind: 'board' | 'company';
+  description?: string;
+}
+
+export interface JobSitesInfo {
+  /** Every site a search can be limited to, in display order. */
+  sites: JobSite[];
+  /** Sites a login can be saved for. */
+  loginSites: SearchWebsite[];
+  /** Label for jobs from a site not in `sites`. */
+  otherLabel: string;
+}
 export type JobLocationType = 'HYBRID' | 'REMOTE' | 'ON_SITE';
 export type JobType = 'FULL_TIME' | 'PERMANENT' | 'PART_TIME' | 'CONTRACT' | 'TEMPORARY' | 'INTERNSHIP';
 export type DatePostedRange = 'PAST_WEEK' | 'PAST_2_WEEKS' | 'PAST_MONTH' | 'ALL_TIME';
@@ -43,7 +66,10 @@ export interface UserSettings {
 export interface JobSearchFilters {
   location: string;
   datePosted: DatePostedRange;
-  /** Empty array is invalid: at least one website must be chosen. */
+  /**
+   * Chosen sites when "All websites" isn't ticked (empty = none, which is invalid). While "All
+   * websites" is ticked, requests leave the list out and the backend uses every site it supports.
+   */
   websites: SearchWebsite[];
   /** Empty array means "any". */
   workModels: JobLocationType[];
@@ -51,7 +77,9 @@ export interface JobSearchFilters {
   employmentTypes: JobType[];
 }
 
-export interface JobSearchRequest extends JobSearchFilters {
+export interface JobSearchRequest extends Omit<JobSearchFilters, 'websites'> {
+  /** Left out = every supported site. */
+  websites?: SearchWebsite[];
   /** Always lower case. */
   query: string;
   /** ISO date of the oldest post to include, or null for all time. */
@@ -68,7 +96,8 @@ export interface Job {
   workModel: JobLocationType | 'UNKNOWN';
   employmentType: JobType | 'OTHER' | 'UNKNOWN';
   /** COMPANY_SITE / OTHER when the job wasn't found on a supported job board. */
-  website: SearchWebsite | 'COMPANY_SITE' | 'OTHER';
+  /** The site the job was found on (OTHER for a site the app doesn't list). */
+  website: SearchWebsite;
   postedAt: string; // ISO date
   salary?: string;
   description: string;
@@ -81,6 +110,56 @@ export interface Job {
   applicationStatus?: string;
   savedAt?: string | null;
   appliedAt?: string | null;
+  /** When your search found the job. */
+  foundAt?: string;
+  /** When you marked it "Not interested" on Past Jobs. */
+  dismissedAt?: string | null;
+  /** The search that first found the job (null for jobs found before searches were recorded). */
+  foundBy?: SearchRunRef | null;
+  /** "Rate now" is refused until this time (rating failed twice in 24 hours). */
+  ratingBlockedUntil?: string | null;
+  /** True while a rating of this job is running; "Rate now" waits for it to finish. */
+  ratingInProgress?: boolean;
+}
+
+export interface SearchRunRef {
+  id: string;
+  query: string;
+  location: string | null;
+  createdAt: string;
+}
+
+/** One past search, with its request so it can be run again. */
+export interface SearchRun extends SearchRunRef {
+  params: Partial<JobSearchRequest>;
+  resultCount: number;
+  newJobCount: number;
+}
+
+export type PastJobsSort = 'match' | 'found' | 'posted';
+
+/** Past Jobs filters: the Job Search filters, the keywords, and two extras. */
+export interface PastJobsFilters extends JobSearchFilters {
+  query: string;
+  /** Only jobs first found by this search run. '' = any. */
+  searchRunId: string;
+  unratedOnly: boolean;
+  /** Also list jobs you hid; they come back with dismissedAt set. */
+  includeHidden: boolean;
+}
+
+export interface PastJobsResponse {
+  items: Job[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Jobs found before this date aren't listed. */
+  since: string;
+  windowMonths: number;
+  /** Fraud limit used: jobs rated at or above it are hidden. */
+  maxFraudRating: number;
+  /** Jobs on this filter missing a match or fraud rating. */
+  unratedCount: number;
 }
 
 export interface GeneratedDocument {

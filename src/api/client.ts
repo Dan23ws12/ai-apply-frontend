@@ -5,12 +5,17 @@ import type {
   GeneratedDocument,
   Job,
   JobSearchRequest,
+  JobSitesInfo,
+  PastJobsFilters,
+  PastJobsResponse,
+  PastJobsSort,
+  SearchRun,
   SearchWebsite,
   User,
   UserProfile,
   UserSettings,
 } from '../types';
-import { MOCK_JOBS, mockDocumentsFor } from './mockData';
+import { MOCK_JOBS, MOCK_JOB_SITES, mockDocumentsFor } from './mockData';
 
 /**
  * API layer. Every page talks to the backend only through this file.
@@ -40,9 +45,10 @@ export const tokenStore = {
 /** Turns the backend's { error, details } into one readable message. */
 function errorMessage(body: { error?: string; message?: string; details?: unknown }, status: number): string {
   const base = body.error ?? body.message ?? `Request failed (${status})`;
-  // Validation errors: details = { field: ["message", ...] }. Show the first one.
+  // Validation errors: details = { field: ["message", ...] }. Show the first one. Other details
+  // (e.g. { service: "ai", reason }) aren't messages, so only list values count.
   if (body.details && typeof body.details === 'object' && !Array.isArray(body.details)) {
-    const first = Object.values(body.details as Record<string, unknown>).flat().find((m) => typeof m === 'string');
+    const first = Object.values(body.details as Record<string, unknown>).filter(Array.isArray).flat().find((m) => typeof m === 'string');
     if (first) return first as string;
   }
   return base;
@@ -186,22 +192,38 @@ export async function saveProfile(profile: UserProfile): Promise<void> {
 }
 
 /** Limits enforced by the backend for the search settings it stores. */
-export const SETTINGS_LIMITS = { jobsPerSearch: { min: 1, max: 50 }, pagesPerSearch: { min: 1, max: 5 } };
+export const SETTINGS_LIMITS = {
+  jobsPerSearch: { min: 1, max: 50 },
+  pagesPerSearch: { min: 1, max: 5 },
+  maxFraudRating: { min: 0, max: 100 },
+  minMatchRating: { min: 0, max: 100 },
+};
 
-export async function getSearchSettings(): Promise<Pick<UserSettings, 'jobsPerSearch' | 'pagesPerSearch'> | null> {
+type ServerSettings = Pick<UserSettings, 'jobsPerSearch' | 'pagesPerSearch' | 'maxFraudRating' | 'minMatchRating'>;
+
+export async function getSearchSettings(): Promise<ServerSettings | null> {
   if (USE_MOCKS) return null;
-  const res = await request<{ settings: { jobsPerSearch: number; pagesPerSearch: number } }>('/api/users/me/settings');
-  return { jobsPerSearch: res.settings.jobsPerSearch, pagesPerSearch: res.settings.pagesPerSearch };
+  const { settings: s } = await request<{ settings: ServerSettings }>('/api/users/me/settings');
+  return { jobsPerSearch: s.jobsPerSearch, pagesPerSearch: s.pagesPerSearch, maxFraudRating: s.maxFraudRating, minMatchRating: s.minMatchRating };
 }
 
-/** Only jobsPerSearch / pagesPerSearch are stored by the backend; the rest stays in this browser. */
+/** The backend stores the search settings and the fraud / match limits; theme and currency stay in this browser. */
 export async function saveSettings(settings: UserSettings): Promise<void> {
   if (USE_MOCKS) {
     await delay();
     return;
   }
-  const { jobsPerSearch, pagesPerSearch } = settings;
-  await request('/api/users/me/settings', json('PATCH', { jobsPerSearch, pagesPerSearch }));
+  const { jobsPerSearch, pagesPerSearch, maxFraudRating, minMatchRating } = settings;
+  await request('/api/users/me/settings', json('PATCH', { jobsPerSearch, pagesPerSearch, maxFraudRating, minMatchRating }));
+}
+
+// ---------- Job sites ----------
+
+/** The job sites the backend supports (the only list of them). Public: no login needed. */
+export async function getJobSites(): Promise<JobSitesInfo> {
+  if (USE_MOCKS) return MOCK_JOB_SITES;
+  const res = await request<JobSitesInfo & { boards?: string[] }>('/api/job-sites');
+  return { sites: res.sites, loginSites: res.loginSites, otherLabel: res.otherLabel };
 }
 
 // ---------- Job site logins ----------
@@ -266,7 +288,7 @@ export async function searchJobs(req: JobSearchRequest): Promise<SearchResult> {
     if (words.length && !words.some((w) => text.includes(w))) return false;
     if (location && !job.location.toLowerCase().includes(location) && job.workModel !== 'REMOTE') return false;
     if (after !== null && new Date(job.postedAt).getTime() < after) return false;
-    if (!req.websites.includes(job.website as SearchWebsite)) return false;
+    if (req.websites?.length && !req.websites.includes(job.website)) return false;
     if (req.workModels.length && !req.workModels.includes(job.workModel as never)) return false;
     if (req.employmentTypes.length && !req.employmentTypes.includes(job.employmentType as never)) return false;
     return true;
@@ -285,6 +307,8 @@ interface JobView {
   jobType: Job['employmentType'];
   locationType: Job['workModel'];
   searchWebsite: string;
+  /** The site to show (the backend picks it). */
+  website?: string;
   applicationLink: string;
   applyOptions?: { website: string }[];
   salaryMin: number | null;
@@ -296,10 +320,12 @@ interface JobView {
   matchRating: number | null;
   applicationStatus: string;
   applicationDate: string | null;
+  ratingBlockedUntil?: string | null;
+  ratingInProgress?: boolean;
+  dismissedAt?: string | null;
   createdAt: string;
 }
 
-const BOARDS = ['LINKEDIN', 'GLASSDOOR', 'INDEED'];
 const SALARY_PERIOD: Record<string, string> = { YEAR: 'a year', MONTH: 'a month', WEEK: 'a week', DAY: 'a day', HOUR: 'an hour' };
 
 function salaryText(v: JobView): string | undefined {
@@ -313,9 +339,6 @@ function salaryText(v: JobView): string | undefined {
 }
 
 function fromJobView(v: JobView): Job {
-  const website = BOARDS.includes(v.searchWebsite)
-    ? v.searchWebsite
-    : (v.applyOptions?.find((o) => BOARDS.includes(o.website))?.website ?? v.searchWebsite);
   return {
     id: v.id,
     companyName: v.company?.name ?? v.companyName,
@@ -323,7 +346,7 @@ function fromJobView(v: JobView): Job {
     location: v.location ?? '',
     workModel: v.locationType,
     employmentType: v.jobType,
-    website: website as Job['website'],
+    website: v.website ?? v.searchWebsite,
     postedAt: v.postedAt ?? v.createdAt,
     salary: salaryText(v),
     description: v.description ?? '',
@@ -332,13 +355,17 @@ function fromJobView(v: JobView): Job {
     matchRating: v.matchRating,
     applicationStatus: v.applicationStatus,
     appliedAt: v.applicationStatus === 'APPLIED' ? v.applicationDate : null,
+    ratingBlockedUntil: v.ratingBlockedUntil ?? null,
+    ratingInProgress: v.ratingInProgress ?? false,
+    dismissedAt: v.dismissedAt ?? null,
   };
 }
 
 export async function getJob(id: string): Promise<Job | null> {
   if (USE_MOCKS) {
     await delay(200);
-    return MOCK_JOBS.find((j) => j.id === id) ?? null;
+    const job = MOCK_JOBS.find((j) => j.id === id);
+    return job ? { ...job, dismissedAt: mockDismissed().includes(id) ? job.postedAt : null } : null;
   }
   try {
     const res = await request<{ item: JobView }>(`/api/jobs/${encodeURIComponent(id)}`);
@@ -357,6 +384,146 @@ export const saveJob = (id: string) => request<Job>(`/api/jobs/${id}/saved`, jso
 export const unsaveJob = (id: string) => request<void>(`/api/jobs/${id}/saved`, json('DELETE'));
 export const getAppliedJobs = () => request<AppliedJob[]>('/api/jobs/applied');
 export const markApplied = (id: string) => request<AppliedJob>(`/api/jobs/${id}/applied`, json('POST', {}));
+
+// ---------- Past jobs ----------
+
+/** Unrated jobs rank just below this match rating (above "very low" matches). Same as the backend. */
+export const VERY_LOW_MATCH_RATING = 40;
+export const PAST_JOBS_WINDOW_MONTHS = 2;
+const MOCK_DISMISSED_KEY = 'aja.mockDismissed';
+
+function pastJobsParams(f: PastJobsFilters, sort: PastJobsSort, extra: Record<string, string> = {}): string {
+  const p = new URLSearchParams({ sort, datePosted: f.datePosted, ...extra });
+  // No list = every site (the backend's default).
+  if (f.websites.length) p.set('websites', f.websites.join(','));
+  if (f.query.trim()) p.set('q', f.query.trim());
+  if (f.location.trim()) p.set('location', f.location.trim());
+  if (f.workModels.length) p.set('workModels', f.workModels.join(','));
+  if (f.employmentTypes.length) p.set('employmentTypes', f.employmentTypes.join(','));
+  if (f.searchRunId) p.set('searchRunId', f.searchRunId);
+  if (f.unratedOnly) p.set('unratedOnly', 'true');
+  if (f.includeHidden) p.set('includeHidden', 'true');
+  return p.toString();
+}
+
+const mockDismissed = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(MOCK_DISMISSED_KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+};
+
+/** Same order as the backend: best match (unrated just below 40), lower fraud, newest found. */
+export function comparePastJobs(sort: PastJobsSort) {
+  const match = (j: Job) => j.matchRating ?? VERY_LOW_MATCH_RATING - 0.5;
+  const fraud = (j: Job) => j.fraudRating ?? 101;
+  const time = (s?: string | null) => (s ? new Date(s).getTime() : -Infinity);
+  return (a: Job, b: Job) => {
+    let d = 0;
+    if (sort === 'match') d = match(b) - match(a);
+    else if (sort === 'posted') d = time(b.postedAt) - time(a.postedAt);
+    else d = time(b.foundAt) - time(a.foundAt); // found: newest first
+    if (Number.isNaN(d)) d = 0;
+    if (d === 0) d = fraud(a) - fraud(b);
+    if (d === 0) d = time(b.foundAt) - time(a.foundAt);
+    if (Number.isNaN(d)) d = 0;
+    if (d === 0) d = a.id.localeCompare(b.id);
+    return d;
+  };
+}
+
+/**
+ * Jobs earlier searches found that you haven't saved or applied to, found in the past 2 months,
+ * with no fraud rating or one below your limit. `mock` is used in mock mode only (the backend
+ * reads your limit itself and knows what you saved).
+ */
+export async function getPastJobs(
+  filters: PastJobsFilters,
+  sort: PastJobsSort,
+  offset: number,
+  pageSize: number,
+  mock: { maxFraud: number; exclude: (id: string) => boolean },
+): Promise<PastJobsResponse> {
+  if (!USE_MOCKS) {
+    return request<PastJobsResponse>(`/api/jobs/past?${pastJobsParams(filters, sort, { offset: String(offset), pageSize: String(pageSize) })}`);
+  }
+  await delay(300);
+  const since = new Date();
+  since.setMonth(since.getMonth() - PAST_JOBS_WINDOW_MONTHS);
+  const words = filters.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const location = filters.location.trim().toLowerCase();
+  const days = { PAST_WEEK: 7, PAST_2_WEEKS: 14, PAST_MONTH: 30, ALL_TIME: null }[filters.datePosted];
+  const postedAfter = days === null ? null : Date.now() - days * 86_400_000;
+  const dismissed = new Set(mockDismissed());
+  const all = MOCK_JOBS.map((j) => ({ ...j, foundAt: j.foundAt ?? j.postedAt, dismissedAt: dismissed.has(j.id) ? j.postedAt : null }))
+    .filter((j) => !mock.exclude(j.id) && (filters.includeHidden || !dismissed.has(j.id)))
+    .filter((j) => new Date(j.foundAt).getTime() >= since.getTime())
+    .filter((j) => j.fraudRating === null || j.fraudRating < mock.maxFraud)
+    .filter((j) => words.every((w) => `${j.positionName} ${j.companyName} ${j.description}`.toLowerCase().includes(w)))
+    .filter((j) => !location || j.location.toLowerCase().includes(location))
+    .filter((j) => postedAfter === null || new Date(j.postedAt).getTime() >= postedAfter)
+    .filter((j) => !filters.websites.length || filters.websites.includes(j.website))
+    .filter((j) => !filters.workModels.length || filters.workModels.includes(j.workModel as never))
+    .filter((j) => !filters.employmentTypes.length || filters.employmentTypes.includes(j.employmentType as never))
+    .filter((j) => !filters.unratedOnly || j.matchRating === null)
+    .sort(comparePastJobs(sort));
+  return {
+    items: all.slice(offset, offset + pageSize),
+    total: all.length,
+    page: Math.floor(offset / pageSize) + 1,
+    pageSize,
+    since: since.toISOString(),
+    windowMonths: PAST_JOBS_WINDOW_MONTHS,
+    maxFraudRating: mock.maxFraud,
+    unratedCount: all.filter((j) => j.matchRating === null || j.fraudRating === null).length,
+  };
+}
+
+/** "Not interested": hides the job from Past Jobs (nothing is deleted). */
+export async function dismissJob(id: string): Promise<void> {
+  if (USE_MOCKS) {
+    localStorage.setItem(MOCK_DISMISSED_KEY, JSON.stringify([...new Set([...mockDismissed(), id])]));
+    return;
+  }
+  await request(`/api/jobs/${id}/dismissed`, json('PUT'));
+}
+
+export async function undismissJob(id: string): Promise<void> {
+  if (USE_MOCKS) {
+    localStorage.setItem(MOCK_DISMISSED_KEY, JSON.stringify(mockDismissed().filter((x) => x !== id)));
+    return;
+  }
+  await request(`/api/jobs/${id}/dismissed`, json('DELETE'));
+}
+
+/** Your searches from the Past Jobs window that found jobs, newest first. */
+export async function getSearchRuns(): Promise<SearchRun[]> {
+  if (USE_MOCKS) return [];
+  return request<SearchRun[]>('/api/jobs/search-runs');
+}
+
+/** Rates one job now (fraud, then match). Cached ratings are reused. */
+export async function rateJob(id: string): Promise<void> {
+  if (USE_MOCKS) {
+    await delay(800);
+    return;
+  }
+  await request(`/api/jobs/${id}/evaluate`, json('POST'));
+}
+
+/**
+ * Starts rating (in the background) up to 25 unrated past jobs on these filters. Each job gets as
+ * many tries as it has attempts left today (up to 2). Returns the ids of the jobs queued.
+ */
+export async function rateUnratedPastJobs(filters: PastJobsFilters, sort: PastJobsSort): Promise<string[]> {
+  if (USE_MOCKS) {
+    await delay();
+    return [];
+  }
+  const res = await request<{ queued: number; jobIds: string[] }>(`/api/jobs/past/rate?${pastJobsParams(filters, sort)}`, json('POST'));
+  return res.jobIds;
+}
 
 // ---------- Documents ----------
 

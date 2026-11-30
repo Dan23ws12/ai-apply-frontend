@@ -322,6 +322,23 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); widt
 .tag-muted { background: var(--surface-2); color: var(--text-muted); }
 .job-ratings { display: flex; flex-direction: column; gap: 6px; }
 .job-actions { display: flex; gap: 8px; }
+.btn-icon { width: 36px; padding: 0; flex-shrink: 0; }
+/* "Unhide" on a hidden job: highlighted so it reads as "this job is hidden". */
+.btn-hidden-job { background: var(--yellow-soft); color: var(--yellow); border-color: var(--yellow); }
+.btn-hidden-job:hover:not(:disabled) { filter: brightness(0.95); }
+.job-note-hidden { color: var(--yellow); font-weight: 600; }
+.job-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--text-muted); }
+.job-note span { display: inline-flex; align-items: center; gap: 4px; }
+.job-note-warn { color: var(--yellow); font-weight: 500; }
+.link-btn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
+.link-btn:hover:not(:disabled) { text-decoration: underline; }
+.link-btn:disabled { color: var(--text-muted); cursor: default; }
+
+/* ---------- Past jobs ---------- */
+.list-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.list-toolbar .result-count { margin: 0; }
+.list-toolbar .spacer { flex: 1; }
+.list-footer { display: flex; justify-content: center; padding-top: 4px; }
 
 .rating { display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: nowrap; }
 .rating-label { font-size: 12px; color: var(--text-muted); }

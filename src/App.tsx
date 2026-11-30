@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout, AuthLayout } from './components/Layout';
 import { AuthProvider } from './context/AuthContext';
 import { JobsProvider } from './context/JobsContext';
+import { JobSitesProvider } from './context/JobSitesContext';
 import { SettingsProvider } from './context/SettingsContext';
 import { LoginPage, ResetPasswordPage, SignUpPage } from './pages/AuthPages';
 import { DashboardPage } from './pages/DashboardPage';
@@ -10,6 +11,7 @@ import { JobApplicationsPage } from './pages/JobApplicationsPage';
 import { JobDetailPage } from './pages/JobDetailPage';
 import { JobSearchPage } from './pages/JobSearchPage';
 import { JobSiteAccountsPage } from './pages/JobSiteAccountsPage';
+import { PastJobsPage } from './pages/PastJobsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SavedJobsPage } from './pages/SavedJobsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -22,6 +24,7 @@ export default function App() {
     <AuthProvider>
       <SettingsProvider>
         <JobsProvider>
+          <JobSitesProvider>
           <BrowserRouter>
             <Routes>
               <Route element={<AuthLayout />}>
@@ -37,6 +40,7 @@ export default function App() {
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/spending" element={<Suspense fallback={null}><SpendingPage /></Suspense>} />
                 <Route path="/saved-jobs" element={<SavedJobsPage />} />
+                <Route path="/past-jobs" element={<PastJobsPage />} />
                 <Route path="/applications" element={<JobApplicationsPage />} />
                 <Route path="/applications/:jobId" element={<JobApplicationsPage />} />
                 <Route path="/job-site-accounts" element={<JobSiteAccountsPage />} />
@@ -46,6 +50,7 @@ export default function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </BrowserRouter>
+          </JobSitesProvider>
         </JobsProvider>
       </SettingsProvider>
     </AuthProvider>

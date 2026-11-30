@@ -1,4 +1,4 @@
-import type { DatePostedRange, JobLocationType, JobType, SearchWebsite } from './types';
+import type { DatePostedRange, JobLocationType, JobType } from './types';
 
 export const APP_NAME = 'AI Job Apply';
 
@@ -7,12 +7,7 @@ export interface Option<T extends string> {
   label: string;
 }
 
-/** Job search websites the app can send queries to. Add new sites here. */
-export const WEBSITE_OPTIONS: Option<SearchWebsite>[] = [
-  { value: 'LINKEDIN', label: 'LinkedIn' },
-  { value: 'GLASSDOOR', label: 'Glassdoor' },
-  { value: 'INDEED', label: 'Indeed' },
-];
+// Job sites aren't listed here: they come from the backend (context/JobSitesContext.tsx).
 
 export const DATE_POSTED_OPTIONS: (Option<DatePostedRange> & { days: number | null })[] = [
   { value: 'PAST_WEEK', label: 'Past week', days: 7 },
@@ -48,7 +43,6 @@ export const MATCH_BANDS = { greenMin: 65, yellowMin: 40 };
 const EXTRA_LABELS: Record<string, string> = {
   UNKNOWN: 'Not specified',
   OTHER: 'Other',
-  COMPANY_SITE: 'Company site',
 };
 
 export function labelFor<T extends string>(options: Option<T>[], value: string): string {

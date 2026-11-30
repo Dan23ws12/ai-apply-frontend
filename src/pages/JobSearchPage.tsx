@@ -3,10 +3,9 @@ import { AlertCircle, Loader2, Search, SearchX } from 'lucide-react';
 import { searchJobs } from '../api/client';
 import { ApplyButton, SaveJobButton } from '../components/JobActions';
 import { JobCard } from '../components/JobCard';
-import { MultiSelectDropdown } from '../components/MultiSelectDropdown';
-import { DATE_POSTED_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WEBSITE_OPTIONS, WORK_MODEL_OPTIONS } from '../constants';
+import { JobFilters } from '../components/JobFilters';
 import { useJobs } from '../context/JobsContext';
-import type { DatePostedRange, JobSearchRequest } from '../types';
+import type { JobSearchRequest } from '../types';
 import { postedAfterDate } from '../utils/format';
 
 export function JobSearchPage() {
@@ -15,7 +14,7 @@ export function JobSearchPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const noWebsite = filters.websites.length === 0;
+  const noWebsite = !allWebsites && filters.websites.length === 0;
   const [queryError, setQueryError] = useState<string | null>(null);
 
   const update = (patch: Partial<typeof filters>) => setSearch((s) => ({ ...s, filters: { ...s.filters, ...patch } }));
@@ -30,6 +29,8 @@ export function JobSearchPage() {
     setQueryError(null);
     const request: JobSearchRequest = {
       ...filters,
+      // "All websites": leave the list out, so the backend searches every site it supports.
+      websites: allWebsites ? undefined : filters.websites,
       query: query.trim().toLowerCase(),
       location: filters.location.trim(),
       postedAfter: postedAfterDate(filters.datePosted)?.toISOString() ?? null,
@@ -71,52 +72,12 @@ export function JobSearchPage() {
           </button>
         </div>
 
-        <div className="filters">
-          <label className="field">
-            <span className="field-label">Location</span>
-            <input
-              type="text"
-              placeholder="e.g. Toronto, ON"
-              value={filters.location}
-              onChange={(e) => update({ location: e.target.value })}
-            />
-          </label>
-
-          <label className="field">
-            <span className="field-label">Date posted</span>
-            <select value={filters.datePosted} onChange={(e) => update({ datePosted: e.target.value as DatePostedRange })}>
-              {DATE_POSTED_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-          </label>
-
-          <MultiSelectDropdown
-            label="Job search website"
-            options={WEBSITE_OPTIONS}
-            selected={filters.websites}
-            onChange={(websites) => update({ websites })}
-            allLabel="All websites"
-            allSelected={allWebsites}
-            onAllChange={(all) => setSearch((s) => ({ ...s, allWebsites: all }))}
-            placeholder="None selected"
-            invalid={noWebsite}
-          />
-
-          <MultiSelectDropdown
-            label="Work model"
-            options={WORK_MODEL_OPTIONS}
-            selected={filters.workModels}
-            onChange={(workModels) => update({ workModels })}
-          />
-
-          <MultiSelectDropdown
-            label="Employment type"
-            options={EMPLOYMENT_TYPE_OPTIONS}
-            selected={filters.employmentTypes}
-            onChange={(employmentTypes) => update({ employmentTypes })}
-          />
-        </div>
+        <JobFilters
+          filters={filters}
+          onChange={update}
+          allWebsites={allWebsites}
+          onAllWebsitesChange={(all) => setSearch((s) => ({ ...s, allWebsites: all }))}
+        />
 
         {queryError && (
           <p className="form-error" role="alert"><AlertCircle size={16} /> {queryError}</p>
