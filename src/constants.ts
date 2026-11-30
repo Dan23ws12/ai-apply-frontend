@@ -2,6 +2,12 @@ import type { DatePostedRange, JobLocationType, JobType } from './types';
 
 export const APP_NAME = 'AI Job Apply';
 
+/**
+ * How long the Job Search page keeps its last results for a page reload, counted from when the
+ * search ran. Leaving the page drops them sooner; ratings are refreshed from the backend on reload.
+ */
+export const SEARCH_RESULTS_CACHE_TTL_MINUTES = 60;
+
 export interface Option<T extends string> {
   value: T;
   label: string;
