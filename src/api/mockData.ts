@@ -1,4 +1,16 @@
-import type { ApplicationDocuments, Job } from '../types';
+import type { ApplicationDocuments, Job, JobSitesInfo } from '../types';
+
+/** Mock mode only: stands in for GET /api/job-sites (the real list lives in the backend). */
+export const MOCK_JOB_SITES: JobSitesInfo = {
+  sites: [
+    { value: 'LINKEDIN', label: 'LinkedIn', kind: 'board' },
+    { value: 'INDEED', label: 'Indeed', kind: 'board' },
+    { value: 'GLASSDOOR', label: 'Glassdoor', kind: 'board' },
+    { value: 'COMPANY_SITE', label: 'Company career site', kind: 'company' },
+  ],
+  loginSites: ['LINKEDIN', 'GLASSDOOR', 'INDEED'],
+  otherLabel: 'Other site',
+};
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000 - 3 * 60 * 60 * 1000).toISOString();
 

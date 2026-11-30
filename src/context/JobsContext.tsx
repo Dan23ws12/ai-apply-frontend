@@ -4,7 +4,6 @@ import {
 } from 'react';
 import * as api from '../api/client';
 import type { AppliedJob, ApplicationDocuments, Job, JobSearchFilters } from '../types';
-import { WEBSITE_OPTIONS } from '../constants';
 import { useAuth } from './AuthContext';
 import { usePersistentState } from './usePersistentState';
 
@@ -48,7 +47,8 @@ export interface SearchState {
 export const DEFAULT_FILTERS: JobSearchFilters = {
   location: '',
   datePosted: 'PAST_WEEK',
-  websites: WEBSITE_OPTIONS.map((o) => o.value),
+  // "All websites" is ticked by default (SearchState.allWebsites), which needs no list.
+  websites: [],
   workModels: [],
   employmentTypes: [],
 };

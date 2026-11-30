@@ -6,7 +6,7 @@ import {
 import { UPLOAD_ACCEPT, USE_MOCKS, generateDocuments, getDocuments, removeUploadedDocument, uploadDocument } from '../api/client';
 import { DocumentLink, downloadDocument } from '../components/DocumentLink';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
-import { WEBSITE_OPTIONS, labelFor } from '../constants';
+import { useJobSites } from '../context/JobSitesContext';
 import { useJobs } from '../context/JobsContext';
 import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job } from '../types';
 import { formatDate } from '../utils/format';
@@ -85,6 +85,7 @@ export function JobApplicationsPage() {
 
 function AppliedJobsTable() {
   const { appliedJobs, refreshApplied } = useJobs();
+  const { siteLabel } = useJobSites();
   const [error, setError] = useState<string | null>(null);
 
   // Document links from the backend expire after a while, so reload the list when the table is shown.
@@ -138,7 +139,7 @@ function AppliedJobsTable() {
                 </td>
                 <td><Link to={`/jobs/${job.id}`} className="link">{job.positionName}</Link></td>
                 <td>{job.location || '—'}</td>
-                <td>{labelFor(WEBSITE_OPTIONS, job.website)}</td>
+                <td>{siteLabel(job.website)}</td>
                 <td>{formatDate(appliedAt)}</td>
                 <td><RatingBadge kind="fraud" value={job.fraudRating} /></td>
                 <td><RatingBadge kind="match" value={job.matchRating} /></td>
@@ -160,6 +161,7 @@ function AppliedJobsTable() {
 
 function ApplicationWorkspace({ job }: { job: Job }) {
   const { markApplied } = useJobs();
+  const { siteLabel } = useJobSites();
   const navigate = useNavigate();
   const [docs, setDocs] = useState<ApplicationDocuments | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -221,7 +223,7 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         <CompanyLogo name={job.companyName} url={job.companyLogoUrl} />
         <div className="workspace-title">
           <h2>{job.positionName}</h2>
-          <p className="muted">{job.companyName}{job.location ? ` · ${job.location}` : ''} · via {labelFor(WEBSITE_OPTIONS, job.website)}</p>
+          <p className="muted">{job.companyName}{job.location ? ` · ${job.location}` : ''} · via {siteLabel(job.website)}</p>
         </div>
         <div className="job-ratings">
           <RatingBadge kind="fraud" value={job.fraudRating} />
@@ -237,7 +239,7 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         <div className="banner banner-info" role="status">
           <span>
             The job post opened in a new tab. Once you’ve submitted your application on{' '}
-            {labelFor(WEBSITE_OPTIONS, job.website)}, mark it as applied.
+            {siteLabel(job.website)}, mark it as applied.
           </span>
           <div className="banner-actions">
             <button type="button" className="btn btn-secondary" onClick={() => setConfirming(false)}>Not yet</button>

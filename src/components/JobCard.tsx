@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Calendar, MapPin } from 'lucide-react';
-import { EMPLOYMENT_TYPE_OPTIONS, WEBSITE_OPTIONS, WORK_MODEL_OPTIONS, labelFor } from '../constants';
+import { EMPLOYMENT_TYPE_OPTIONS, WORK_MODEL_OPTIONS, labelFor } from '../constants';
+import { useJobSites } from '../context/JobSitesContext';
 import type { Job } from '../types';
 import { formatDate, formatRelative } from '../utils/format';
 import { CompanyLogo, RatingBadge } from './JobBits';
@@ -13,6 +14,7 @@ import { CompanyLogo, RatingBadge } from './JobBits';
  */
 export function JobCard({ job, actions, meta }: { job: Job; actions: ReactNode; meta?: ReactNode }) {
   const navigate = useNavigate();
+  const { siteLabel } = useJobSites();
   return (
     <article
       className="job-card"
@@ -37,7 +39,7 @@ export function JobCard({ job, actions, meta }: { job: Job; actions: ReactNode; 
           {!['UNKNOWN', 'OTHER'].includes(job.employmentType) && (
             <span className="tag">{labelFor(EMPLOYMENT_TYPE_OPTIONS, job.employmentType)}</span>
           )}
-          <span className="tag tag-muted">{labelFor(WEBSITE_OPTIONS, job.website)}</span>
+          <span className="tag tag-muted">{siteLabel(job.website)}</span>
         </div>
         {meta && <div className="job-note">{meta}</div>}
       </div>

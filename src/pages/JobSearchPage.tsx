@@ -14,7 +14,7 @@ export function JobSearchPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const noWebsite = filters.websites.length === 0;
+  const noWebsite = !allWebsites && filters.websites.length === 0;
   const [queryError, setQueryError] = useState<string | null>(null);
 
   const update = (patch: Partial<typeof filters>) => setSearch((s) => ({ ...s, filters: { ...s.filters, ...patch } }));
@@ -29,6 +29,8 @@ export function JobSearchPage() {
     setQueryError(null);
     const request: JobSearchRequest = {
       ...filters,
+      // "All websites": leave the list out, so the backend searches every site it supports.
+      websites: allWebsites ? undefined : filters.websites,
       query: query.trim().toLowerCase(),
       location: filters.location.trim(),
       postedAfter: postedAfterDate(filters.datePosted)?.toISOString() ?? null,

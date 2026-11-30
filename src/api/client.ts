@@ -5,6 +5,7 @@ import type {
   GeneratedDocument,
   Job,
   JobSearchRequest,
+  JobSitesInfo,
   PastJobsFilters,
   PastJobsResponse,
   PastJobsSort,
@@ -14,7 +15,7 @@ import type {
   UserProfile,
   UserSettings,
 } from '../types';
-import { MOCK_JOBS, mockDocumentsFor } from './mockData';
+import { MOCK_JOBS, MOCK_JOB_SITES, mockDocumentsFor } from './mockData';
 
 /**
  * API layer. Every page talks to the backend only through this file.
@@ -216,6 +217,15 @@ export async function saveSettings(settings: UserSettings): Promise<void> {
   await request('/api/users/me/settings', json('PATCH', { jobsPerSearch, pagesPerSearch, maxFraudRating, minMatchRating }));
 }
 
+// ---------- Job sites ----------
+
+/** The job sites the backend supports (the only list of them). Public: no login needed. */
+export async function getJobSites(): Promise<JobSitesInfo> {
+  if (USE_MOCKS) return MOCK_JOB_SITES;
+  const res = await request<JobSitesInfo & { boards?: string[] }>('/api/job-sites');
+  return { sites: res.sites, loginSites: res.loginSites, otherLabel: res.otherLabel };
+}
+
 // ---------- Job site logins ----------
 
 /** Sites with a saved login and the email saved for each. The API never returns passwords. */
@@ -278,7 +288,7 @@ export async function searchJobs(req: JobSearchRequest): Promise<SearchResult> {
     if (words.length && !words.some((w) => text.includes(w))) return false;
     if (location && !job.location.toLowerCase().includes(location) && job.workModel !== 'REMOTE') return false;
     if (after !== null && new Date(job.postedAt).getTime() < after) return false;
-    if (!req.websites.includes(job.website as SearchWebsite)) return false;
+    if (req.websites?.length && !req.websites.includes(job.website)) return false;
     if (req.workModels.length && !req.workModels.includes(job.workModel as never)) return false;
     if (req.employmentTypes.length && !req.employmentTypes.includes(job.employmentType as never)) return false;
     return true;
@@ -297,6 +307,8 @@ interface JobView {
   jobType: Job['employmentType'];
   locationType: Job['workModel'];
   searchWebsite: string;
+  /** The site to show (the backend picks it). */
+  website?: string;
   applicationLink: string;
   applyOptions?: { website: string }[];
   salaryMin: number | null;
@@ -313,7 +325,6 @@ interface JobView {
   createdAt: string;
 }
 
-const BOARDS = ['LINKEDIN', 'GLASSDOOR', 'INDEED'];
 const SALARY_PERIOD: Record<string, string> = { YEAR: 'a year', MONTH: 'a month', WEEK: 'a week', DAY: 'a day', HOUR: 'an hour' };
 
 function salaryText(v: JobView): string | undefined {
@@ -327,9 +338,6 @@ function salaryText(v: JobView): string | undefined {
 }
 
 function fromJobView(v: JobView): Job {
-  const website = BOARDS.includes(v.searchWebsite)
-    ? v.searchWebsite
-    : (v.applyOptions?.find((o) => BOARDS.includes(o.website))?.website ?? v.searchWebsite);
   return {
     id: v.id,
     companyName: v.company?.name ?? v.companyName,
@@ -337,7 +345,7 @@ function fromJobView(v: JobView): Job {
     location: v.location ?? '',
     workModel: v.locationType,
     employmentType: v.jobType,
-    website: website as Job['website'],
+    website: v.website ?? v.searchWebsite,
     postedAt: v.postedAt ?? v.createdAt,
     salary: salaryText(v),
     description: v.description ?? '',
@@ -382,7 +390,9 @@ export const PAST_JOBS_WINDOW_MONTHS = 2;
 const MOCK_DISMISSED_KEY = 'aja.mockDismissed';
 
 function pastJobsParams(f: PastJobsFilters, sort: PastJobsSort, extra: Record<string, string> = {}): string {
-  const p = new URLSearchParams({ sort, datePosted: f.datePosted, websites: f.websites.join(','), ...extra });
+  const p = new URLSearchParams({ sort, datePosted: f.datePosted, ...extra });
+  // No list = every site (the backend's default).
+  if (f.websites.length) p.set('websites', f.websites.join(','));
   if (f.query.trim()) p.set('q', f.query.trim());
   if (f.location.trim()) p.set('location', f.location.trim());
   if (f.workModels.length) p.set('workModels', f.workModels.join(','));
@@ -449,7 +459,7 @@ export async function getPastJobs(
     .filter((j) => words.every((w) => `${j.positionName} ${j.companyName} ${j.description}`.toLowerCase().includes(w)))
     .filter((j) => !location || j.location.toLowerCase().includes(location))
     .filter((j) => postedAfter === null || new Date(j.postedAt).getTime() >= postedAfter)
-    .filter((j) => filters.websites.includes(j.website as SearchWebsite))
+    .filter((j) => !filters.websites.length || filters.websites.includes(j.website))
     .filter((j) => !filters.workModels.length || filters.workModels.includes(j.workModel as never))
     .filter((j) => !filters.employmentTypes.length || filters.employmentTypes.includes(j.employmentType as never))
     .filter((j) => !filters.unratedOnly || j.matchRating === null)

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { MultiSelectDropdown } from './MultiSelectDropdown';
-import { DATE_POSTED_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WEBSITE_OPTIONS, WORK_MODEL_OPTIONS } from '../constants';
+import { DATE_POSTED_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WORK_MODEL_OPTIONS } from '../constants';
+import { useJobSites } from '../context/JobSitesContext';
 import type { DatePostedRange, JobSearchFilters } from '../types';
 
 /**
@@ -21,6 +22,9 @@ export function JobFilters({
   onAllWebsitesChange: (all: boolean) => void;
   children?: ReactNode;
 }) {
+  // The sites come from the backend; nothing in the frontend lists them.
+  const { sites, loading: sitesLoading } = useJobSites();
+  const siteOptions = sites.map((s) => ({ value: s.value, label: s.label }));
   return (
     <div className="filters">
       <label className="field">
@@ -44,14 +48,14 @@ export function JobFilters({
 
       <MultiSelectDropdown
         label="Job search website"
-        options={WEBSITE_OPTIONS}
-        selected={filters.websites}
+        options={siteOptions}
+        selected={allWebsites ? siteOptions.map((o) => o.value) : filters.websites}
         onChange={(websites) => onChange({ websites })}
         allLabel="All websites"
         allSelected={allWebsites}
         onAllChange={onAllWebsitesChange}
-        placeholder="None selected"
-        invalid={filters.websites.length === 0}
+        placeholder={sitesLoading ? 'Loading…' : 'None selected'}
+        invalid={!allWebsites && filters.websites.length === 0}
       />
 
       <MultiSelectDropdown

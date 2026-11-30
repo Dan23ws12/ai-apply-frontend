@@ -4,7 +4,8 @@ import { ArrowLeft, Banknote, Briefcase, Building2, Calendar, ExternalLink, Glob
 import { getJob } from '../api/client';
 import { ApplyButton, SaveJobButton } from '../components/JobActions';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
-import { EMPLOYMENT_TYPE_OPTIONS, WEBSITE_OPTIONS, WORK_MODEL_OPTIONS, labelFor } from '../constants';
+import { EMPLOYMENT_TYPE_OPTIONS, WORK_MODEL_OPTIONS, labelFor } from '../constants';
+import { useJobSites } from '../context/JobSitesContext';
 import { useJobs } from '../context/JobsContext';
 import type { Job } from '../types';
 import { formatDate, formatRelative } from '../utils/format';
@@ -41,6 +42,7 @@ export function JobDetailPage() {
   const { jobId } = useParams();
   const { job, loading } = useJob(jobId);
   const navigate = useNavigate();
+  const { siteLabel } = useJobSites();
 
   if (loading) return <div className="page center"><Loader2 className="spin" /></div>;
   if (!job) {
@@ -93,7 +95,7 @@ export function JobDetailPage() {
             <dt><Briefcase size={14} /> Work model</dt><dd>{labelFor(WORK_MODEL_OPTIONS, job.workModel)}</dd>
             <dt><Briefcase size={14} /> Employment type</dt><dd>{labelFor(EMPLOYMENT_TYPE_OPTIONS, job.employmentType)}</dd>
             <dt><Banknote size={14} /> Salary</dt><dd>{job.salary ?? '—'}</dd>
-            <dt><Globe size={14} /> Found on</dt><dd>{labelFor(WEBSITE_OPTIONS, job.website)}</dd>
+            <dt><Globe size={14} /> Found on</dt><dd>{siteLabel(job.website)}</dd>
           </dl>
           <a href={job.applyUrl} target="_blank" rel="noopener noreferrer" className="link">
             View original post <ExternalLink size={14} />

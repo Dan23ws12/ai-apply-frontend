@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout, AuthLayout } from './components/Layout';
 import { AuthProvider } from './context/AuthContext';
 import { JobsProvider } from './context/JobsContext';
+import { JobSitesProvider } from './context/JobSitesContext';
 import { SettingsProvider } from './context/SettingsContext';
 import { LoginPage, ResetPasswordPage, SignUpPage } from './pages/AuthPages';
 import { DashboardPage } from './pages/DashboardPage';
@@ -23,6 +24,7 @@ export default function App() {
     <AuthProvider>
       <SettingsProvider>
         <JobsProvider>
+          <JobSitesProvider>
           <BrowserRouter>
             <Routes>
               <Route element={<AuthLayout />}>
@@ -48,6 +50,7 @@ export default function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </BrowserRouter>
+          </JobSitesProvider>
         </JobsProvider>
       </SettingsProvider>
     </AuthProvider>

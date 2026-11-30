@@ -5,7 +5,8 @@ import * as api from '../api/client';
 import { ApplyButton, SaveJobButton } from '../components/JobActions';
 import { JobCard } from '../components/JobCard';
 import { JobFilters } from '../components/JobFilters';
-import { DATE_POSTED_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WEBSITE_OPTIONS, WORK_MODEL_OPTIONS } from '../constants';
+import { DATE_POSTED_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WORK_MODEL_OPTIONS } from '../constants';
+import { useJobSites } from '../context/JobSitesContext';
 import { DEFAULT_FILTERS, useJobs } from '../context/JobsContext';
 import { useSettings } from '../context/SettingsContext';
 import type {
@@ -17,7 +18,6 @@ const PAGE_SIZE = 25;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Show "Leaves this list in N days" this close to the cutoff. */
 const LEAVING_SOON_DAYS = 7;
-const ALL_WEBSITES = WEBSITE_OPTIONS.map((o) => o.value);
 
 const SORT_OPTIONS: { value: PastJobsSort; label: string }[] = [
   { value: 'match', label: 'Best match' },
@@ -39,7 +39,8 @@ function pick<T extends string>(value: string | null, allowed: readonly T[]): T[
   return (value ?? '').split(',').filter((v): v is T => (allowed as readonly string[]).includes(v));
 }
 
-function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJobsSort } {
+/** No "websites" in the URL = "All websites" (the backend's full list, so the URL never needs it). */
+function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJobsSort; allWebsites: boolean } {
   const datePosted = sp.get('datePosted');
   const sort = sp.get('sort');
   return {
@@ -47,22 +48,24 @@ function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJob
       query: sp.get('q') ?? '',
       location: sp.get('location') ?? '',
       datePosted: DATE_POSTED_OPTIONS.some((o) => o.value === datePosted) ? (datePosted as DatePostedRange) : DEFAULT_PAST_FILTERS.datePosted,
-      websites: sp.has('websites') ? pick<SearchWebsite>(sp.get('websites'), ALL_WEBSITES) : ALL_WEBSITES,
+      // Any value is kept; the backend checks them against its list.
+      websites: (sp.get('websites') ?? '').split(',').filter(Boolean) as SearchWebsite[],
       workModels: pick<JobLocationType>(sp.get('workModels'), WORK_MODEL_OPTIONS.map((o) => o.value)),
       employmentTypes: pick<JobType>(sp.get('employmentTypes'), EMPLOYMENT_TYPE_OPTIONS.map((o) => o.value)),
       searchRunId: sp.get('run') ?? '',
       unratedOnly: sp.get('unrated') === 'true',
     },
     sort: SORT_OPTIONS.some((o) => o.value === sort) ? (sort as PastJobsSort) : 'match',
+    allWebsites: !sp.has('websites'),
   };
 }
 
-function toUrl(f: PastJobsFilters, sort: PastJobsSort): URLSearchParams {
+function toUrl(f: PastJobsFilters, sort: PastJobsSort, allWebsites: boolean): URLSearchParams {
   const sp = new URLSearchParams();
   if (f.query) sp.set('q', f.query);
   if (f.location) sp.set('location', f.location);
   if (f.datePosted !== DEFAULT_PAST_FILTERS.datePosted) sp.set('datePosted', f.datePosted);
-  if (f.websites.length !== ALL_WEBSITES.length) sp.set('websites', f.websites.join(','));
+  if (!allWebsites) sp.set('websites', f.websites.join(','));
   if (f.workModels.length) sp.set('workModels', f.workModels.join(','));
   if (f.employmentTypes.length) sp.set('employmentTypes', f.employmentTypes.join(','));
   if (f.searchRunId) sp.set('run', f.searchRunId);
@@ -91,7 +94,8 @@ export function PastJobsPage() {
   const initial = useMemo(() => readUrl(searchParams), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [filters, setFilters] = useState<PastJobsFilters>(initial.filters);
   const [sort, setSort] = useState<PastJobsSort>(initial.sort);
-  const [allWebsites, setAllWebsites] = useState(initial.filters.websites.length === ALL_WEBSITES.length);
+  const [allWebsites, setAllWebsites] = useState(initial.allWebsites);
+  const { sites } = useJobSites();
 
   const { isSaved, isApplied, setSearch } = useJobs();
   const { settings } = useSettings();
@@ -113,14 +117,18 @@ export function PastJobsPage() {
   // Text inputs wait until typing pauses; everything else applies at once.
   const query = useDebounced(filters.query);
   const location = useDebounced(filters.location);
-  const effective = useMemo(() => ({ ...filters, query, location }), [filters, query, location]);
-  const noWebsite = effective.websites.length === 0;
+  // "All websites" sends no list: the backend uses every site it supports.
+  const effective = useMemo(
+    () => ({ ...filters, query, location, websites: allWebsites ? [] : filters.websites }),
+    [filters, query, location, allWebsites],
+  );
+  const noWebsite = !allWebsites && filters.websites.length === 0;
 
   // Mirror filters and sort in the URL (replace, so typing doesn't fill the history).
   useEffect(() => {
-    const next = toUrl(effective, sort);
+    const next = toUrl(effective, sort, allWebsites);
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
-  }, [effective, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [effective, sort, allWebsites]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mockOptions = useMemo(
     () => ({ maxFraud: settings.maxFraudRating, exclude: (id: string) => isSaved(id) || isApplied(id) }),
@@ -171,7 +179,7 @@ export function PastJobsPage() {
   };
 
   const update = (patch: Partial<PastJobsFilters>) => setFilters((f) => ({ ...f, ...patch }));
-  const isFiltered = toUrl({ ...filters, query: filters.query.trim(), location: filters.location.trim() }, 'match').toString() !== '';
+  const isFiltered = toUrl({ ...filters, query: filters.query.trim(), location: filters.location.trim() }, 'match', allWebsites).toString() !== '';
   const resetFilters = () => {
     setFilters(DEFAULT_PAST_FILTERS);
     setAllWebsites(true);
@@ -298,18 +306,20 @@ export function PastJobsPage() {
   const runAgain = (ref: NonNullable<Job['foundBy']>) => {
     const run = runs.find((r) => r.id === ref.id);
     const p = run?.params ?? {};
-    const websites = (p.websites?.length ? p.websites : ALL_WEBSITES) as SearchWebsite[];
+    const websites = (p.websites ?? []) as SearchWebsite[];
+    // A run that searched every site (or listed none) goes back as "All websites".
+    const all = !websites.length || sites.every((s) => websites.includes(s.value));
     setSearch((s) => ({
       ...s,
       query: p.query ?? ref.query,
       filters: {
         location: p.location ?? ref.location ?? '',
         datePosted: p.datePosted ?? DEFAULT_FILTERS.datePosted,
-        websites,
+        websites: all ? [] : websites,
         workModels: p.workModels ?? [],
         employmentTypes: p.employmentTypes ?? [],
       },
-      allWebsites: websites.length === ALL_WEBSITES.length,
+      allWebsites: all,
       results: null,
       warning: undefined,
     }));

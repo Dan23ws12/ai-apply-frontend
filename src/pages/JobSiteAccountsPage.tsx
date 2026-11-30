@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { AlertCircle, CheckCircle2, Info, Link2, Loader2, Unlink } from 'lucide-react';
 import { getSiteCredentials, removeSiteCredentials, saveSiteCredentials } from '../api/client';
 import { PasswordField } from '../components/FormBits';
-import { WEBSITE_OPTIONS } from '../constants';
+import { useJobSites } from '../context/JobSitesContext';
 import type { SearchWebsite } from '../types';
 
 /** Log in to the job search websites the app supports, so it can fill in application forms. */
@@ -10,6 +10,8 @@ export function JobSiteAccountsPage() {
   /** Site -> saved login email. */
   const [connected, setConnected] = useState<Partial<Record<SearchWebsite, string>> | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Sites a login can be saved for, from the backend.
+  const { loginSites, loading: sitesLoading, error: sitesError } = useJobSites();
 
   useEffect(() => {
     getSiteCredentials().then(setConnected, (err) => {
@@ -36,11 +38,13 @@ export function JobSiteAccountsPage() {
 
       {loadError && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {loadError}</p>}
 
-      {connected === null ? (
+      {sitesError && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {sitesError}</p>}
+
+      {connected === null || sitesLoading ? (
         <div className="center"><Loader2 className="spin" /></div>
       ) : (
         <div className="site-list">
-          {WEBSITE_OPTIONS.map((site) => (
+          {loginSites.map((site) => (
             <SiteCard
               key={site.value}
               site={site.value}
