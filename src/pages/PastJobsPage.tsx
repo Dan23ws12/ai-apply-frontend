@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, Clock, EyeOff, History, Loader2, RefreshCw, RotateCcw, Search, SearchX, Sparkles, Undo2 } from 'lucide-react';
 import * as api from '../api/client';
-import { ApplyButton, SaveJobButton } from '../components/JobActions';
+import { ApplyButton, HideJobButton, SaveJobButton } from '../components/JobActions';
 import { JobCard } from '../components/JobCard';
 import { JobFilters } from '../components/JobFilters';
 import { DATE_POSTED_OPTIONS, EMPLOYMENT_TYPE_OPTIONS, WORK_MODEL_OPTIONS } from '../constants';
@@ -31,6 +31,7 @@ const DEFAULT_PAST_FILTERS: PastJobsFilters = {
   query: '',
   searchRunId: '',
   unratedOnly: false,
+  includeHidden: false,
 };
 
 // ---------- URL <-> filters (so reload, Back and bookmarks keep them) ----------
@@ -54,6 +55,7 @@ function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJob
       employmentTypes: pick<JobType>(sp.get('employmentTypes'), EMPLOYMENT_TYPE_OPTIONS.map((o) => o.value)),
       searchRunId: sp.get('run') ?? '',
       unratedOnly: sp.get('unrated') === 'true',
+      includeHidden: sp.get('hidden') === 'true',
     },
     sort: SORT_OPTIONS.some((o) => o.value === sort) ? (sort as PastJobsSort) : 'match',
     allWebsites: !sp.has('websites'),
@@ -70,6 +72,7 @@ function toUrl(f: PastJobsFilters, sort: PastJobsSort, allWebsites: boolean): UR
   if (f.employmentTypes.length) sp.set('employmentTypes', f.employmentTypes.join(','));
   if (f.searchRunId) sp.set('run', f.searchRunId);
   if (f.unratedOnly) sp.set('unrated', 'true');
+  if (f.includeHidden) sp.set('hidden', 'true');
   if (sort !== 'match') sp.set('sort', sort);
   return sp;
 }
@@ -190,7 +193,22 @@ export function PastJobsPage() {
   const hiddenCount = items.length - visible.length;
   const total = Math.max(0, (meta?.total ?? 0) - hiddenCount);
 
+  /** Marks a job hidden or not in the loaded list (used while hidden jobs are shown). */
+  const setHidden = (id: string, dismissedAt: string | null) =>
+    setItems((list) => list.map((j) => (j.id === id ? { ...j, dismissedAt } : j)));
+
   const dismiss = async (job: Job) => {
+    // With "Include hidden jobs" ticked the job stays on the list, now marked hidden (with Unhide).
+    if (filters.includeHidden) {
+      setHidden(job.id, new Date().toISOString());
+      try {
+        await api.dismissJob(job.id);
+      } catch (err) {
+        setHidden(job.id, null);
+        setError(err instanceof Error ? err.message : 'Could not hide the job');
+      }
+      return;
+    }
     setItems((list) => list.filter((j) => j.id !== job.id));
     setMeta((m) => (m ? { ...m, total: m.total - 1 } : m));
     setUndo(job);
@@ -214,6 +232,17 @@ export function PastJobsPage() {
       setMeta((m) => (m ? { ...m, total: m.total + 1 } : m));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not undo');
+    }
+  };
+
+  /** "Unhide": the job shows on Past Jobs again. */
+  const unhide = async (job: Job) => {
+    setHidden(job.id, null);
+    try {
+      await api.undismissJob(job.id);
+    } catch (err) {
+      setHidden(job.id, job.dismissedAt ?? new Date().toISOString());
+      setError(err instanceof Error ? err.message : 'Could not unhide the job');
     }
   };
 
@@ -336,6 +365,11 @@ export function PastJobsPage() {
     const blockedUntil = job.ratingBlockedUntil && new Date(job.ratingBlockedUntil).getTime() > Date.now() ? job.ratingBlockedUntil : null;
     return (
       <>
+        {job.dismissedAt && (
+          <span className="job-note-hidden" title={`Hidden on ${formatDate(job.dismissedAt)}`}>
+            <EyeOff size={13} /> Hidden
+          </span>
+        )}
         <span title={formatDate(foundAt)}>
           <History size={13} /> Found {formatRelative(foundAt).toLowerCase()}
           {job.foundBy && <> by “{runLabel(job.foundBy)}”</>}
@@ -415,6 +449,10 @@ export function PastJobsPage() {
           <label className="checkbox-field">
             <input type="checkbox" checked={filters.unratedOnly} onChange={(e) => update({ unratedOnly: e.target.checked })} />
             Unrated only
+          </label>
+          <label className="checkbox-field">
+            <input type="checkbox" checked={filters.includeHidden} onChange={(e) => update({ includeHidden: e.target.checked })} />
+            Include hidden jobs
           </label>
         </JobFilters>
 
@@ -497,15 +535,7 @@ export function PastJobsPage() {
                   meta={cardMeta(job)}
                   actions={
                     <>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-icon"
-                        title="Not interested: hide this job from Past Jobs"
-                        aria-label={`Not interested in ${job.positionName}`}
-                        onClick={() => dismiss(job)}
-                      >
-                        <EyeOff size={16} />
-                      </button>
+                      <HideJobButton job={job} hidden={!!job.dismissedAt} onToggle={() => (job.dismissedAt ? unhide(job) : dismiss(job))} />
                       <SaveJobButton job={job} />
                       <ApplyButton job={job} />
                     </>

@@ -323,6 +323,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); widt
 .job-ratings { display: flex; flex-direction: column; gap: 6px; }
 .job-actions { display: flex; gap: 8px; }
 .btn-icon { width: 36px; padding: 0; flex-shrink: 0; }
+/* "Unhide" on a hidden job: highlighted so it reads as "this job is hidden". */
+.btn-hidden-job { background: var(--yellow-soft); color: var(--yellow); border-color: var(--yellow); }
+.btn-hidden-job:hover:not(:disabled) { filter: brightness(0.95); }
+.job-note-hidden { color: var(--yellow); font-weight: 600; }
 .job-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--text-muted); }
 .job-note span { display: inline-flex; align-items: center; gap: 4px; }
 .job-note-warn { color: var(--yellow); font-weight: 500; }

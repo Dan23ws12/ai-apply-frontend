@@ -322,6 +322,7 @@ interface JobView {
   applicationDate: string | null;
   ratingBlockedUntil?: string | null;
   ratingInProgress?: boolean;
+  dismissedAt?: string | null;
   createdAt: string;
 }
 
@@ -356,13 +357,15 @@ function fromJobView(v: JobView): Job {
     appliedAt: v.applicationStatus === 'APPLIED' ? v.applicationDate : null,
     ratingBlockedUntil: v.ratingBlockedUntil ?? null,
     ratingInProgress: v.ratingInProgress ?? false,
+    dismissedAt: v.dismissedAt ?? null,
   };
 }
 
 export async function getJob(id: string): Promise<Job | null> {
   if (USE_MOCKS) {
     await delay(200);
-    return MOCK_JOBS.find((j) => j.id === id) ?? null;
+    const job = MOCK_JOBS.find((j) => j.id === id);
+    return job ? { ...job, dismissedAt: mockDismissed().includes(id) ? job.postedAt : null } : null;
   }
   try {
     const res = await request<{ item: JobView }>(`/api/jobs/${encodeURIComponent(id)}`);
@@ -399,6 +402,7 @@ function pastJobsParams(f: PastJobsFilters, sort: PastJobsSort, extra: Record<st
   if (f.employmentTypes.length) p.set('employmentTypes', f.employmentTypes.join(','));
   if (f.searchRunId) p.set('searchRunId', f.searchRunId);
   if (f.unratedOnly) p.set('unratedOnly', 'true');
+  if (f.includeHidden) p.set('includeHidden', 'true');
   return p.toString();
 }
 
@@ -452,8 +456,8 @@ export async function getPastJobs(
   const days = { PAST_WEEK: 7, PAST_2_WEEKS: 14, PAST_MONTH: 30, ALL_TIME: null }[filters.datePosted];
   const postedAfter = days === null ? null : Date.now() - days * 86_400_000;
   const dismissed = new Set(mockDismissed());
-  const all = MOCK_JOBS.map((j) => ({ ...j, foundAt: j.foundAt ?? j.postedAt }))
-    .filter((j) => !mock.exclude(j.id) && !dismissed.has(j.id))
+  const all = MOCK_JOBS.map((j) => ({ ...j, foundAt: j.foundAt ?? j.postedAt, dismissedAt: dismissed.has(j.id) ? j.postedAt : null }))
+    .filter((j) => !mock.exclude(j.id) && (filters.includeHidden || !dismissed.has(j.id)))
     .filter((j) => new Date(j.foundAt).getTime() >= since.getTime())
     .filter((j) => j.fraudRating === null || j.fraudRating < mock.maxFraud)
     .filter((j) => words.every((w) => `${j.positionName} ${j.companyName} ${j.description}`.toLowerCase().includes(w)))

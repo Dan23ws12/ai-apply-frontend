@@ -144,6 +144,8 @@ export interface PastJobsFilters extends JobSearchFilters {
   /** Only jobs first found by this search run. '' = any. */
   searchRunId: string;
   unratedOnly: boolean;
+  /** Also list jobs you hid; they come back with dismissedAt set. */
+  includeHidden: boolean;
 }
 
 export interface PastJobsResponse {

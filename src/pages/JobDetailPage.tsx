@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Banknote, Briefcase, Building2, Calendar, ExternalLink, Globe, Loader2, MapPin } from 'lucide-react';
-import { getJob } from '../api/client';
-import { ApplyButton, SaveJobButton } from '../components/JobActions';
+import { AlertCircle, ArrowLeft, Banknote, Briefcase, Building2, Calendar, ExternalLink, EyeOff, Globe, Loader2, MapPin } from 'lucide-react';
+import { dismissJob, getJob, undismissJob } from '../api/client';
+import { ApplyButton, HideJobButton, SaveJobButton } from '../components/JobActions';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
 import { EMPLOYMENT_TYPE_OPTIONS, WORK_MODEL_OPTIONS, labelFor } from '../constants';
 import { useJobSites } from '../context/JobSitesContext';
@@ -38,11 +38,56 @@ export function useJob(jobId: string | undefined) {
   return { job: null, loading: true };
 }
 
+/**
+ * Whether the job is hidden from Past Jobs, and a toggle that saves it to the backend (so Past Jobs
+ * shows or hides it next time it loads). The job may come from an older list (search results,
+ * saved jobs), so the current state is read from the backend once.
+ */
+function useHiddenState(job: Job | null) {
+  const [hidden, setHidden] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const id = job?.id;
+
+  useEffect(() => {
+    if (!job) return;
+    setHidden(!!job.dismissedAt);
+    setError(null);
+    let cancelled = false;
+    getJob(job.id).then(
+      (fresh) => !cancelled && fresh && setHidden(!!fresh.dismissedAt),
+      () => undefined, // keep what the list said
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleHidden = async () => {
+    if (!job || busy) return;
+    const next = !hidden;
+    setHidden(next);
+    setBusy(true);
+    setError(null);
+    try {
+      await (next ? dismissJob(job.id) : undismissJob(job.id));
+    } catch (err) {
+      setHidden(!next);
+      setError(err instanceof Error ? err.message : next ? 'Could not hide the job' : 'Could not unhide the job');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return { hidden, toggleHidden, busy, error };
+}
+
 export function JobDetailPage() {
   const { jobId } = useParams();
   const { job, loading } = useJob(jobId);
   const navigate = useNavigate();
   const { siteLabel } = useJobSites();
+  const { hidden, toggleHidden, busy: hideBusy, error: hideError } = useHiddenState(job);
 
   if (loading) return <div className="page center"><Loader2 className="spin" /></div>;
   if (!job) {
@@ -71,13 +116,17 @@ export function JobDetailPage() {
           <div className="job-meta">
             {job.location && <span><MapPin size={14} /> {job.location}</span>}
             <span><Calendar size={14} /> Posted {formatDate(job.postedAt)} ({formatRelative(job.postedAt)})</span>
+            {hidden && <span className="job-note-hidden"><EyeOff size={14} /> Hidden from Past Jobs</span>}
           </div>
         </div>
         <div className="job-actions">
+          <HideJobButton job={job} hidden={hidden} busy={hideBusy} onToggle={toggleHidden} />
           <SaveJobButton job={job} />
           <ApplyButton job={job} />
         </div>
       </div>
+
+      {hideError && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {hideError}</p>}
 
       <div className="job-detail-grid">
         <section className="card">

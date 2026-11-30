@@ -1,7 +1,49 @@
 import { useNavigate } from 'react-router-dom';
-import { Bookmark, BookmarkCheck, BookmarkX, CheckCircle2, Send } from 'lucide-react';
+import { Bookmark, BookmarkCheck, BookmarkX, CheckCircle2, Eye, EyeOff, Send } from 'lucide-react';
 import { useJobs } from '../context/JobsContext';
 import type { Job } from '../types';
+
+/**
+ * Hide job / Unhide, used on Past Jobs and the job detail page. A visible job shows "Hide job"
+ * (eye with a line). A hidden job shows "Unhide" (open eye), highlighted so it reads as "this job
+ * is hidden". Hidden jobs only appear on Past Jobs while "Include hidden jobs" is ticked.
+ */
+export function HideJobButton({
+  job,
+  hidden,
+  busy = false,
+  onToggle,
+}: {
+  job: Pick<Job, 'positionName'>;
+  hidden: boolean;
+  busy?: boolean;
+  onToggle: () => void;
+}) {
+  return hidden ? (
+    <button
+      type="button"
+      className="btn btn-icon btn-hidden-job"
+      title="This job is hidden from Past Jobs. Click to unhide it."
+      aria-label={`Unhide ${job.positionName}`}
+      aria-pressed="true"
+      disabled={busy}
+      onClick={onToggle}
+    >
+      <Eye size={16} />
+    </button>
+  ) : (
+    <button
+      type="button"
+      className="btn btn-secondary btn-icon"
+      title="Hide job: not interested, remove it from Past Jobs"
+      aria-label={`Hide ${job.positionName}`}
+      disabled={busy}
+      onClick={onToggle}
+    >
+      <EyeOff size={16} />
+    </button>
+  );
+}
 
 export function SaveJobButton({ job }: { job: Job }) {
   const { isSaved, saveJob, unsaveJob, isApplied } = useJobs();
