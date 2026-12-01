@@ -1,19 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, Download, ExternalLink, FileCheck2, FileText, Loader2, RotateCcw, Send, Sparkles, Upload, X,
+  AlertCircle, CheckCircle2, Download, ExternalLink, FileCheck2, Loader2, RotateCcw, Send, Sparkles, Upload, X,
 } from 'lucide-react';
 import { ApiError, UPLOAD_ACCEPT, USE_MOCKS, generateDocuments, getDocuments, removeUploadedDocument, uploadDocument } from '../api/client';
-import { DocumentLink, downloadDocument } from '../components/DocumentLink';
+import { downloadDocument } from '../components/DocumentLink';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
 import { useJobSites } from '../context/JobSitesContext';
 import { useJobs } from '../context/JobsContext';
 import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job } from '../types';
-import { formatDate } from '../utils/format';
 import { useJob } from './JobDetailPage';
-import { Pagination, usePageParam } from '../components/Pagination';
-import { usePagedList } from '../hooks/usePagedList';
-import { rangeText } from '../utils/pagination';
+import { AppliedJobsTable } from '../components/AppliedJobsTable';
 
 /**
  * Job applications page.
@@ -83,90 +80,6 @@ export function JobApplicationsPage() {
         <ApplicationWorkspace key={routeJob.id} job={routeJob} />
       )}
     </div>
-  );
-}
-
-function AppliedJobsTable() {
-  const { loadAppliedPage, listsVersion } = useJobs();
-  const { siteLabel } = useJobSites();
-  const [page, setPage] = usePageParam();
-  // Loaded each time the table is shown (document links from the backend expire after a while),
-  // when the page changes, and after a job is marked applied.
-  const { data, loading, error } = usePagedList(loadAppliedPage, page, listsVersion, (p) => setPage(p, { replace: true }));
-
-  const errorBanner = error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>;
-
-  if (!data && loading) {
-    return (
-      <div className="card table-wrap" aria-busy="true">
-        <p className="result-count"><Loader2 size={16} className="spin" /> Loading applications…</p>
-      </div>
-    );
-  }
-
-  if (!data || data.total === 0) {
-    return (
-      <>
-        {errorBanner}
-        <div className="empty-state">
-          <FileCheck2 size={36} />
-          <h2>No applications yet</h2>
-          <p>Jobs you apply to will appear here with the resume and cover letter you used.</p>
-          <Link to="/" className="btn btn-secondary">Search jobs</Link>
-        </div>
-      </>
-    );
-  }
-
-  return (
-    <>
-      {errorBanner}
-      <p className="result-count">{rangeText(data.page, data.pageSize, data.total, 'application')}</p>
-      <div className="card table-wrap" aria-busy={loading}>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Company</th>
-              <th>Position</th>
-              <th>Location</th>
-              <th>Website</th>
-              <th>Applied on</th>
-              <th>Fraud</th>
-              <th>Match</th>
-              <th>Resume</th>
-              <th>Cover letter</th>
-              <th>Job post</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.items.map(({ job, appliedAt, documents }) => (
-              <tr key={job.id}>
-                <td>
-                  <div className="table-company">
-                    <CompanyLogo name={job.companyName} url={job.companyLogoUrl} size={28} />
-                    {job.companyName}
-                  </div>
-                </td>
-                <td><Link to={`/jobs/${job.id}`} state={{ job }} className="link">{job.positionName}</Link></td>
-                <td>{job.location || '—'}</td>
-                <td>{siteLabel(job.website)}</td>
-                <td>{formatDate(appliedAt)}</td>
-                <td><RatingBadge kind="fraud" value={job.fraudRating} /></td>
-                <td><RatingBadge kind="match" value={job.matchRating} /></td>
-                <td>{documents.resume ? <DocumentLink doc={documents.resume}><FileText size={14} /> Resume</DocumentLink> : '—'}</td>
-                <td>{documents.coverLetter ? <DocumentLink doc={documents.coverLetter}><FileText size={14} /> Cover letter</DocumentLink> : '—'}</td>
-                <td>
-                  <a href={job.applyUrl} target="_blank" rel="noopener noreferrer" className="link">
-                    Open <ExternalLink size={12} />
-                  </a>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <Pagination page={data.page} totalPages={data.totalPages} onPageChange={setPage} disabled={loading} />
-    </>
   );
 }
 

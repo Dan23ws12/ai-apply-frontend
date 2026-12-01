@@ -3,7 +3,11 @@ import {
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react';
 import * as api from '../api/client';
-import type { AppliedJob, ApplicationDocuments, Job, JobSearchFilters } from '../types';
+import type {
+  AppliedJob, AppliedListQuery, AppliedStatus, AppliedSummary, ApplicationDocuments, Job, JobSearchFilters, StatusChangeRequest,
+} from '../types';
+import { APPLIED_STATUSES, localDay } from '../utils/applicationStatus';
+import { applyQueryLocally } from '../utils/applicationFilters';
 import { useAuth } from './AuthContext';
 import { clearSearchCache, readSearchCache } from '../utils/searchCache';
 import { usePersistentState } from './usePersistentState';
@@ -22,8 +26,15 @@ interface JobsContextValue {
   appliedCount: number;
   /** One page (jobs) of the saved jobs, newest first. */
   loadSavedPage: (page: number) => Promise<Paged<Job>>;
-  /** One page (jobs) of the applied jobs, newest first, with fresh document links. */
-  loadAppliedPage: (page: number) => Promise<Paged<AppliedJob>>;
+  /** One page (jobs) of the applied jobs, filtered and sorted (default newest first), with fresh document links. */
+  loadAppliedPage: (page: number, query?: AppliedListQuery) => Promise<Paged<AppliedJob>>;
+  /**
+   * Changes the status of a job you applied to (PATCH /api/jobs/:id/status) and reloads the lists.
+   * Throws the API's error (field messages, status_change_pending, ...) for the dialog to show.
+   */
+  changeStatus: (jobId: string, change: StatusChangeRequest, idempotencyKey: string) => Promise<AppliedJob>;
+  /** Counts per status and the next interviews, for the dashboard. */
+  loadAppliedSummary: () => Promise<AppliedSummary>;
   /** Changes after a save, un-save or "applied" has reached the backend, so paged lists reload. */
   listsVersion: number;
   /** False until the saved / applied ids have loaded (real mode), so isSaved can't be trusted yet. */
@@ -188,9 +199,9 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     const { localSaved: saved, localApplied: applied } = mockLists.current;
     return pageOf(saved.filter((j) => !applied.some((a) => a.job.id === j.id)), page);
   }, []);
-  const loadAppliedPage = useCallback(async (page: number) => {
-    if (!api.USE_MOCKS) return api.getAppliedJobs(page);
-    return pageOf(mockLists.current.localApplied, page);
+  const loadAppliedPage = useCallback(async (page: number, query: AppliedListQuery = {}) => {
+    if (!api.USE_MOCKS) return api.getAppliedJobs(page, undefined, query);
+    return pageOf(applyQueryLocally(mockLists.current.localApplied, query), page);
   }, []);
 
   // Save / unsave update the state straight away and undo the change if the API call fails.
@@ -253,15 +264,47 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     [setLocalApplied, setLocalSaved, setApplicationTabs, bumpLists, changeIds],
   );
 
+  const loadAppliedSummary = useCallback(async (): Promise<AppliedSummary> => {
+    if (!api.USE_MOCKS) return api.getAppliedSummary();
+    const list = mockLists.current.localApplied;
+    const counts = Object.fromEntries(APPLIED_STATUSES.map((s) => [s, 0])) as AppliedSummary['counts'];
+    for (const a of list) counts[(a.job.applicationStatus ?? 'APPLIED') as AppliedStatus] += 1;
+    const today = localDay(new Date());
+    const upcomingInterviews = list
+      .map((a) => a.job)
+      .filter((j) => j.applicationStatus === 'INTERVIEWING' && j.interviewDate && j.interviewDate >= today)
+      .sort((a, b) => a.interviewDate!.localeCompare(b.interviewDate!));
+    return { counts, total: list.length, upcomingInterviews };
+  }, []);
+
+  const changeStatus = useCallback(
+    async (jobId: string, change: StatusChangeRequest, idempotencyKey: string) => {
+      let entry: AppliedJob;
+      if (api.USE_MOCKS) {
+        const current = mockLists.current.localApplied.find((a) => a.job.id === jobId);
+        if (!current) throw new api.ApiError(404, 'Job not found');
+        const { status, notes: _notes, ...dates } = change;
+        entry = { ...current, job: { ...current.job, applicationStatus: status, ...dates } };
+        setLocalApplied((list) => list.map((a) => (a.job.id === jobId ? entry : a)));
+      } else {
+        entry = await api.changeApplicationStatus(jobId, change, idempotencyKey);
+      }
+      // The job may move in a filtered or sorted list: reload the page.
+      bumpLists();
+      return entry;
+    },
+    [setLocalApplied, bumpLists],
+  );
+
   const clearError = useCallback(() => setError(null), []);
 
   const value = useMemo(
     () => ({
-      savedCount, appliedCount, loadSavedPage, loadAppliedPage, listsVersion, idsReady,
+      savedCount, appliedCount, loadSavedPage, loadAppliedPage, changeStatus, loadAppliedSummary, listsVersion, idsReady,
       applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
       openApplicationTab, closeApplicationTab, markApplied, error, clearError, search, setSearch, resetSearch,
     }),
-    [savedCount, appliedCount, loadSavedPage, loadAppliedPage, listsVersion, idsReady,
+    [savedCount, appliedCount, loadSavedPage, loadAppliedPage, changeStatus, loadAppliedSummary, listsVersion, idsReady,
       applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
       openApplicationTab, closeApplicationTab, markApplied, error, clearError, search, resetSearch],
   );

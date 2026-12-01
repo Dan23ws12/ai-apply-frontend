@@ -123,6 +123,11 @@ export interface Job {
   ratingInProgress?: boolean;
   /** True while the resume and cover letter are being created. */
   documentsInProgress?: boolean;
+  /** Status dates (YYYY-MM-DD) set on the Job Applications page. */
+  interviewDate?: string | null;
+  offerDate?: string | null;
+  rejectionDate?: string | null;
+  startDate?: string | null;
 }
 
 export interface SearchRunRef {
@@ -195,4 +200,77 @@ export interface AppliedJob {
   job: Job;
   appliedAt: string;
   documents: ApplicationDocuments;
+}
+
+/** Statuses of a job you applied to (the backend's APPLIED_STATUSES). */
+export type AppliedStatus = 'APPLIED' | 'INTERVIEWING' | 'OFFER' | 'REJECTED' | 'WITHDRAWN' | 'ATTAINED';
+export type StatusDateField = 'interviewDate' | 'offerDate' | 'rejectionDate' | 'startDate';
+/**
+ * When a status's date may be: future = after today; afterApplied = after the day you applied;
+ * appliedToToday = after the day you applied and not later than today.
+ */
+export type StatusDateRule = 'future' | 'afterApplied' | 'appliedToToday';
+
+/** One status as GET /api/jobs/status-options describes it. */
+export interface StatusOption {
+  value: AppliedStatus;
+  label: string;
+  dateField: StatusDateField | null;
+  dateRequired: boolean;
+  dateRule: StatusDateRule | null;
+  dateLabel: string | null;
+  dateHint: string | null;
+}
+
+export interface StatusOptions {
+  statuses: StatusOption[];
+  /** Most characters a change's notes may have (the backend's STATUS_NOTES_MAX_LENGTH). */
+  notesMaxLength: number;
+}
+
+/** PATCH /api/jobs/:id/status body: the status, its own date field (if any) and notes. */
+export interface StatusChangeRequest {
+  status: AppliedStatus;
+  interviewDate?: string;
+  offerDate?: string;
+  rejectionDate?: string;
+  startDate?: string;
+  notes?: string;
+}
+
+export interface StatusHistoryItem {
+  id: string;
+  fromStatus: string | null;
+  toStatus: string;
+  message: string | null;
+  eventDate: string | null;
+  notes: string;
+  /** The notes as first written, when they were edited later. */
+  originalNotes: string | null;
+  notesEditedAt: string | null;
+  source: 'USER' | 'AUTOFILL' | 'SYSTEM';
+  createdAt: string;
+}
+
+/** GET /api/jobs/applied filters and sort (all optional; empty = no filter). */
+export interface AppliedListQuery {
+  company?: string;
+  position?: string;
+  location?: string;
+  websites?: string[];
+  workModels?: string[];
+  employmentTypes?: string[];
+  /** YYYY-MM-DD, the user's own days. */
+  appliedFrom?: string;
+  appliedTo?: string;
+  status?: AppliedStatus;
+  sort?: 'company' | 'position' | 'appliedAt' | 'match' | 'status';
+  dir?: 'asc' | 'desc';
+}
+
+/** GET /api/jobs/applied/summary, for the dashboard. */
+export interface AppliedSummary {
+  counts: Record<AppliedStatus, number>;
+  total: number;
+  upcomingInterviews: Job[];
 }
