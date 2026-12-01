@@ -11,6 +11,9 @@ import { useJobs } from '../context/JobsContext';
 import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job } from '../types';
 import { formatDate } from '../utils/format';
 import { useJob } from './JobDetailPage';
+import { Pagination, usePageParam } from '../components/Pagination';
+import { usePagedList } from '../hooks/usePagedList';
+import { rangeText } from '../utils/pagination';
 
 /**
  * Job applications page.
@@ -84,18 +87,24 @@ export function JobApplicationsPage() {
 }
 
 function AppliedJobsTable() {
-  const { appliedJobs, refreshApplied } = useJobs();
+  const { loadAppliedPage, listsVersion } = useJobs();
   const { siteLabel } = useJobSites();
-  const [error, setError] = useState<string | null>(null);
-
-  // Document links from the backend expire after a while, so reload the list when the table is shown.
-  useEffect(() => {
-    refreshApplied().catch((err) => setError(err instanceof Error ? err.message : 'Could not load applied jobs'));
-  }, [refreshApplied]);
+  const [page, setPage] = usePageParam();
+  // Loaded each time the table is shown (document links from the backend expire after a while),
+  // when the page changes, and after a job is marked applied.
+  const { data, loading, error } = usePagedList(loadAppliedPage, page, listsVersion, (p) => setPage(p, { replace: true }));
 
   const errorBanner = error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>;
 
-  if (appliedJobs.length === 0) {
+  if (!data && loading) {
+    return (
+      <div className="card table-wrap" aria-busy="true">
+        <p className="result-count"><Loader2 size={16} className="spin" /> Loading applications…</p>
+      </div>
+    );
+  }
+
+  if (!data || data.total === 0) {
     return (
       <>
         {errorBanner}
@@ -112,7 +121,8 @@ function AppliedJobsTable() {
   return (
     <>
       {errorBanner}
-      <div className="card table-wrap">
+      <p className="result-count">{rangeText(data.page, data.pageSize, data.total, 'application')}</p>
+      <div className="card table-wrap" aria-busy={loading}>
         <table className="table">
           <thead>
             <tr>
@@ -129,7 +139,7 @@ function AppliedJobsTable() {
             </tr>
           </thead>
           <tbody>
-            {appliedJobs.map(({ job, appliedAt, documents }) => (
+            {data.items.map(({ job, appliedAt, documents }) => (
               <tr key={job.id}>
                 <td>
                   <div className="table-company">
@@ -137,7 +147,7 @@ function AppliedJobsTable() {
                     {job.companyName}
                   </div>
                 </td>
-                <td><Link to={`/jobs/${job.id}`} className="link">{job.positionName}</Link></td>
+                <td><Link to={`/jobs/${job.id}`} state={{ job }} className="link">{job.positionName}</Link></td>
                 <td>{job.location || '—'}</td>
                 <td>{siteLabel(job.website)}</td>
                 <td>{formatDate(appliedAt)}</td>
@@ -155,6 +165,7 @@ function AppliedJobsTable() {
           </tbody>
         </table>
       </div>
+      <Pagination page={data.page} totalPages={data.totalPages} onPageChange={setPage} disabled={loading} />
     </>
   );
 }

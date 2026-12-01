@@ -6,7 +6,9 @@ import type { Job } from '../types';
 /**
  * Hide job / Unhide, used on Past Jobs and the job detail page. A visible job shows "Hide job"
  * (eye with a line). A hidden job shows "Unhide" (open eye), highlighted so it reads as "this job
- * is hidden". Hidden jobs only appear on Past Jobs while "Include hidden jobs" is ticked.
+ * is hidden". Hiding takes effect on the next visit: a job hidden on Past Jobs stays listed (with
+ * Unhide) until the page is reloaded or left; after that it only appears while "Include hidden
+ * jobs" is ticked.
  */
 export function HideJobButton({
   job,

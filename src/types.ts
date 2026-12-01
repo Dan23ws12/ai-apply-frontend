@@ -1,3 +1,4 @@
+import type { Paged } from './utils/pagination';
 // Shared types. Enum values mirror the backend Prisma enums (ai-job-apply-backend/prisma/schema.prisma)
 // so search requests can be sent to the API without translation.
 
@@ -150,11 +151,7 @@ export interface PastJobsFilters extends JobSearchFilters {
   includeHidden: boolean;
 }
 
-export interface PastJobsResponse {
-  items: Job[];
-  total: number;
-  page: number;
-  pageSize: number;
+export interface PastJobsResponse extends Paged<Job> {
   /** Jobs found before this date aren't listed. */
   since: string;
   windowMonths: number;
