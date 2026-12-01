@@ -40,7 +40,8 @@ export function SavedJobsPage() {
           )
         ) : (
           <>
-            <p className="result-count">{rangeText(data.page, data.pageSize, data.total)}</p>
+            {/* Jobs just removed are already gone from the page; leave them out of the total too. */}
+            <p className="result-count">{rangeText(data.page, data.pageSize, data.total - (data.items.length - jobs.length))}</p>
             <div className="job-list">
               {jobs.map((job) => (
                 <JobCard key={job.id} job={job} actions={<><RemoveSavedJobButton job={job} /><ApplyButton job={job} /></>} />

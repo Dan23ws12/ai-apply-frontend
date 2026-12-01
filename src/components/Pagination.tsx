@@ -15,6 +15,9 @@ interface PaginationProps {
 /**
  * Pager under a job list: Previous, a button per page (jobs), Next.
  * Previous is greyed out on the first page and Next on the last.
+ * Unavailable buttons use aria-disabled rather than `disabled`, so a button that becomes
+ * unavailable after being pressed (Next on reaching the last page, any button while the page
+ * loads) keeps keyboard focus instead of dropping it to the top of the page.
  */
 export function Pagination({ page, totalPages, onPageChange, disabled = false }: PaginationProps) {
   if (totalPages < 1) return null;
@@ -27,7 +30,7 @@ export function Pagination({ page, totalPages, onPageChange, disabled = false }:
         type="button"
         className="pagination-arrow"
         aria-label="Previous page"
-        disabled={disabled || page <= 1}
+        aria-disabled={disabled || page <= 1 || undefined}
         onClick={() => go(page - 1)}
       >
         <ChevronLeft size={20} />
@@ -43,7 +46,7 @@ export function Pagination({ page, totalPages, onPageChange, disabled = false }:
                 className={`pagination-page${item === page ? ' is-current' : ''}`}
                 aria-label={`Page ${item}`}
                 aria-current={item === page ? 'page' : undefined}
-                disabled={disabled && item !== page}
+                aria-disabled={(disabled && item !== page) || undefined}
                 onClick={() => go(item)}
               >
                 {item}
@@ -56,7 +59,7 @@ export function Pagination({ page, totalPages, onPageChange, disabled = false }:
         type="button"
         className="pagination-arrow"
         aria-label="Next page"
-        disabled={disabled || page >= totalPages}
+        aria-disabled={disabled || page >= totalPages || undefined}
         onClick={() => go(page + 1)}
       >
         <ChevronRight size={20} />

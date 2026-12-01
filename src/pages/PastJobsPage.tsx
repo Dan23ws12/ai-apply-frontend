@@ -17,6 +17,8 @@ import { Pagination } from '../components/Pagination';
 import { JOBS_PAGE_SIZE, parsePage, rangeText } from '../utils/pagination';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Most jobs hidden in one visit that stay listed until the page is left (the backend's limit). */
+const MAX_KEEP = 200;
 /** Show "Leaves this list in N days" this close to the cutoff. */
 const LEAVING_SOON_DAYS = 7;
 
@@ -137,6 +139,9 @@ export function PastJobsPage() {
   // from the URL instead races with the URL update and can bring the old page back.)
   const filterKey = toUrl(effective, sort, allWebsites).toString();
   const [pageState, setPageState] = useState(() => ({ page: initial.page, key: filterKey }));
+  // Forget the old page as soon as the filters change, so undoing the change (e.g. ticking and
+  // unticking a filter) doesn't bring the old page back. React re-renders at once with page 1.
+  if (pageState.key !== filterKey) setPageState({ page: 1, key: filterKey });
   const requestedPage = pageState.key === filterKey ? pageState.page : 1;
   const setPage = (next: number, opts: { scroll?: boolean } = {}) => {
     setPageState({ page: next, key: filterKey });
@@ -213,7 +218,8 @@ export function PastJobsPage() {
    * icon switched to Unhide, until the page is reloaded or left.
    */
   const dismiss = async (job: Job) => {
-    if (!keepRef.current.includes(job.id)) keepRef.current = [...keepRef.current, job.id];
+    // The backend takes up to MAX_KEEP ids; past that the oldest hides take effect early.
+    if (!keepRef.current.includes(job.id)) keepRef.current = [...keepRef.current, job.id].slice(-MAX_KEEP);
     setHidden(job.id, new Date().toISOString());
     try {
       await api.dismissJob(job.id);
@@ -523,8 +529,12 @@ export function PastJobsPage() {
                 />
               ))}
             </div>
-            {meta && <Pagination page={meta.page} totalPages={meta.totalPages} onPageChange={setPage} disabled={loading} />}
           </>
+        )}
+        {/* Outside the branches above, so it stays mounted (and keeps keyboard focus) while the
+            next page loads. */}
+        {meta && !noWebsite && meta.total > 0 && (
+          <Pagination page={meta.page} totalPages={meta.totalPages} onPageChange={setPage} disabled={loading} />
         )}
       </section>
     </div>

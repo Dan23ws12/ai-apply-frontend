@@ -82,6 +82,12 @@ function initialSearch(userId: string | undefined): SearchState {
 
 const JobsContext = createContext<JobsContextValue | null>(null);
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+/** A change to the saved or applied id list. */
+interface IdChange {
+  list: 'saved' | 'applied';
+  id: string;
+  add: boolean;
+}
 const withId = (ids: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set(ids).add(id);
 const withoutId = (ids: ReadonlySet<string>, id: string): ReadonlySet<string> => {
   const next = new Set(ids);
@@ -117,21 +123,40 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     setSearch(initialSearch(user?.id));
   }, [user?.id]);
 
+  /**
+   * Changes made while the id lists are loading (null when not loading). They are applied again
+   * on top of the loaded lists, so a save or "applied" made meanwhile isn't overwritten.
+   */
+  const pendingIdChanges = useRef<IdChange[] | null>(null);
+  const changeIds = useCallback((list: IdChange['list'], id: string, add: boolean) => {
+    pendingIdChanges.current?.push({ list, id, add });
+    (list === 'saved' ? setSavedIds : setAppliedIds)((ids) => (add ? withId(ids, id) : withoutId(ids, id)));
+  }, []);
+
   // Load the ids after sign-in; clear them on sign-out.
   useEffect(() => {
     if (api.USE_MOCKS) return;
     setIdsLoaded(false);
+    pendingIdChanges.current = null;
     if (!user) {
       setSavedIds(new Set());
       setAppliedIds(new Set());
       return;
     }
     let cancelled = false;
+    const pending: IdChange[] = [];
+    pendingIdChanges.current = pending;
     Promise.all([api.getSavedJobIds(), api.getAppliedJobIds()]).then(
       ([saved, applied]) => {
         if (cancelled) return;
-        setSavedIds(new Set(saved));
-        setAppliedIds(new Set(applied));
+        const lists = { saved: new Set(saved), applied: new Set(applied) };
+        for (const c of pending) {
+          if (c.add) lists[c.list].add(c.id);
+          else lists[c.list].delete(c.id);
+        }
+        pendingIdChanges.current = null;
+        setSavedIds(lists.saved);
+        setAppliedIds(lists.applied);
         setIdsLoaded(true);
       },
       (err) => !cancelled && setError(message(err, 'Could not load your saved and applied jobs')),
@@ -176,13 +201,13 @@ export function JobsProvider({ children }: { children: ReactNode }) {
         bumpLists();
         return;
       }
-      setSavedIds((ids) => withId(ids, job.id));
+      changeIds('saved', job.id, true);
       api.saveJob(job.id).then(bumpLists, (err) => {
-        setSavedIds((ids) => withoutId(ids, job.id));
+        changeIds('saved', job.id, false);
         setError(message(err, 'Could not save the job'));
       });
     },
-    [setLocalSaved, bumpLists],
+    [setLocalSaved, bumpLists, changeIds],
   );
 
   const unsaveJob = useCallback(
@@ -192,13 +217,13 @@ export function JobsProvider({ children }: { children: ReactNode }) {
         bumpLists();
         return;
       }
-      setSavedIds((ids) => withoutId(ids, id));
+      changeIds('saved', id, false);
       api.unsaveJob(id).then(bumpLists, (err) => {
-        setSavedIds((ids) => withId(ids, id));
+        changeIds('saved', id, true);
         setError(message(err, 'Could not remove the job from saved jobs'));
       });
     },
-    [setLocalSaved, bumpLists],
+    [setLocalSaved, bumpLists, changeIds],
   );
 
   const openApplicationTab = useCallback(
@@ -219,13 +244,13 @@ export function JobsProvider({ children }: { children: ReactNode }) {
         setLocalSaved((list) => list.filter((j) => j.id !== job.id));
       } else {
         await api.markApplied(job.id);
-        setAppliedIds((ids) => withId(ids, job.id));
-        setSavedIds((ids) => withoutId(ids, job.id));
+        changeIds('applied', job.id, true);
+        changeIds('saved', job.id, false);
       }
       setApplicationTabs((tabs) => tabs.filter((j) => j.id !== job.id));
       bumpLists();
     },
-    [setLocalApplied, setLocalSaved, setApplicationTabs, bumpLists],
+    [setLocalApplied, setLocalSaved, setApplicationTabs, bumpLists, changeIds],
   );
 
   const clearError = useCallback(() => setError(null), []);
