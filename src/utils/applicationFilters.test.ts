@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AppliedJob } from '../types';
 import {
-  EMPTY_APPLICATION_FILTERS, checkDateRange, filterApplications, filtersToUrl, quickRange, rangeSummary, readFiltersFromUrl,
-  sortApplications,
+  EMPTY_APPLICATION_FILTERS, applyQueryLocally, checkDateRange, filterApplications, filtersToUrl, quickRange, rangeSummary,
+  readFiltersFromUrl, sortApplications, toApiQuery,
 } from './applicationFilters';
 
 const TODAY = '2026-12-01';
@@ -106,5 +106,29 @@ describe('URL', () => {
   });
   it('keeps the default sort out of the URL', () => {
     expect(filtersToUrl(EMPTY_APPLICATION_FILTERS, { key: 'appliedAt', dir: 'desc' }).toString()).toBe('');
+  });
+});
+
+describe('toApiQuery', () => {
+  it('sends trimmed text, non-empty lists, valid dates and the sort', () => {
+    const f = { ...EMPTY_APPLICATION_FILTERS, company: '  Acme ', websites: ['LINKEDIN'], appliedFrom: '2026-11-01', appliedTo: '2026-13-01', status: 'REJECTED' as const };
+    const range = checkDateRange(f.appliedFrom, f.appliedTo, TODAY);
+    expect(toApiQuery(f, range, { key: 'company', dir: 'asc' })).toEqual({
+      company: 'Acme', position: undefined, location: undefined, websites: ['LINKEDIN'], workModels: undefined, employmentTypes: undefined,
+      appliedFrom: '2026-11-01', appliedTo: undefined, status: 'REJECTED', sort: 'company', dir: 'asc',
+    });
+  });
+});
+
+describe('applyQueryLocally (mock mode)', () => {
+  it('filters and sorts like the server', () => {
+    const list = [
+      entry('a', { companyName: 'Acme', matchRating: 30, appliedAt: '2026-11-02T10:00:00' }),
+      entry('b', { companyName: 'Acme Labs', matchRating: 80, appliedAt: '2026-11-03T10:00:00', applicationStatus: 'OFFER' }),
+      entry('c', { companyName: 'Other', matchRating: 90, appliedAt: '2026-11-04T10:00:00' }),
+    ];
+    expect(applyQueryLocally(list, { company: 'acme', sort: 'match', dir: 'desc' }).map((a) => a.job.id)).toEqual(['b', 'a']);
+    expect(applyQueryLocally(list, { status: 'OFFER' }).map((a) => a.job.id)).toEqual(['b']);
+    expect(applyQueryLocally(list, {}).map((a) => a.job.id)).toEqual(['c', 'b', 'a']);
   });
 });

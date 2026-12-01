@@ -9,7 +9,7 @@ vi.stubGlobal('localStorage', {
 });
 vi.stubGlobal('window', { dispatchEvent: () => true });
 
-const { ApiError, changeApplicationStatus, editStatusNotes } = await import('./client');
+const { ApiError, changeApplicationStatus, editStatusNotes, getAppliedJobs } = await import('./client');
 
 type Call = { url: string; init: RequestInit };
 function mockFetch(status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -88,5 +88,26 @@ describe('editStatusNotes', () => {
     expect(calls[0]!.url).toMatch(/\/api\/jobs\/j1\/history\/7$/);
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ notes: 'New' });
     expect(items).toEqual([{ id: '7', notes: 'New' }]);
+  });
+});
+
+describe('getAppliedJobs', () => {
+  it('sends the page, filters and sort as query parameters with the time zone', async () => {
+    const calls = mockFetch(200, { items: [], total: 0, page: 2, pageSize: 10, totalPages: 0 });
+    await getAppliedJobs(2, 10, {
+      company: 'Acme & Co', websites: ['LINKEDIN', 'INDEED'], workModels: [], appliedFrom: '2026-11-01', status: 'OFFER', sort: 'match', dir: 'asc',
+    });
+    const url = new URL(calls[0]!.url);
+    expect(url.pathname).toBe('/api/jobs/applied');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      page: '2', pageSize: '10', company: 'Acme & Co', websites: 'LINKEDIN,INDEED', appliedFrom: '2026-11-01', status: 'OFFER', sort: 'match', dir: 'asc',
+    });
+    expect((calls[0]!.init.headers as Record<string, string>)['x-time-zone']).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+
+  it('sends only the page when there are no filters', async () => {
+    const calls = mockFetch(200, { items: [], total: 0, page: 1, pageSize: 10, totalPages: 0 });
+    await getAppliedJobs(1);
+    expect(new URL(calls[0]!.url).search).toBe('?page=1&pageSize=10');
   });
 });
