@@ -16,6 +16,7 @@ import type {
   UserSettings,
 } from '../types';
 import { MOCK_JOBS, MOCK_JOB_SITES, mockDocumentsFor } from './mockData';
+import { JOBS_PAGE_SIZE, pageOf, type Paged } from '../utils/pagination';
 
 /**
  * API layer. Every page talks to the backend only through this file.
@@ -407,10 +408,19 @@ export async function getJob(id: string): Promise<Job | null> {
 // ---------- Saved / applied ----------
 // In mock mode these lists live in the browser (see JobsContext); these calls are real-mode only.
 
-export const getSavedJobs = () => request<Job[]>('/api/jobs/saved');
+const pageParams = (page: number, pageSize: number) => `page=${page}&pageSize=${pageSize}`;
+/** One page (jobs) of your saved jobs, newest first. A page past the end returns the last page. */
+export const getSavedJobs = (page: number, pageSize = JOBS_PAGE_SIZE) =>
+  request<Paged<Job>>(`/api/jobs/saved?${pageParams(page, pageSize)}`);
+/** Ids of every saved job (for the Saved state of the Save buttons). */
+export const getSavedJobIds = () => request<string[]>('/api/jobs/saved/ids');
 export const saveJob = (id: string) => request<Job>(`/api/jobs/${id}/saved`, json('PUT'));
 export const unsaveJob = (id: string) => request<void>(`/api/jobs/${id}/saved`, json('DELETE'));
-export const getAppliedJobs = () => request<AppliedJob[]>('/api/jobs/applied');
+/** One page (jobs) of the jobs you applied to, newest first, with fresh document links. */
+export const getAppliedJobs = (page: number, pageSize = JOBS_PAGE_SIZE) =>
+  request<Paged<AppliedJob>>(`/api/jobs/applied?${pageParams(page, pageSize)}`);
+/** Ids of every job you applied to. */
+export const getAppliedJobIds = () => request<string[]>('/api/jobs/applied/ids');
 export const markApplied = (id: string) => request<AppliedJob>(`/api/jobs/${id}/applied`, json('POST', {}));
 
 // ---------- Past jobs ----------
@@ -469,12 +479,16 @@ export function comparePastJobs(sort: PastJobsSort) {
 export async function getPastJobs(
   filters: PastJobsFilters,
   sort: PastJobsSort,
-  offset: number,
+  page: number,
   pageSize: number,
   mock: { maxFraud: number; exclude: (id: string) => boolean },
+  /** Hidden jobs to list anyway (hidden since the page was opened; they stay until a reload). */
+  keep: string[] = [],
 ): Promise<PastJobsResponse> {
   if (!USE_MOCKS) {
-    return request<PastJobsResponse>(`/api/jobs/past?${pastJobsParams(filters, sort, { offset: String(offset), pageSize: String(pageSize) })}`);
+    const extra: Record<string, string> = { page: String(page), pageSize: String(pageSize) };
+    if (keep.length) extra.keep = keep.join(',');
+    return request<PastJobsResponse>(`/api/jobs/past?${pastJobsParams(filters, sort, extra)}`);
   }
   await delay(300);
   const since = new Date();
@@ -485,7 +499,7 @@ export async function getPastJobs(
   const postedAfter = days === null ? null : Date.now() - days * 86_400_000;
   const dismissed = new Set(mockDismissed());
   const all = MOCK_JOBS.map((j) => ({ ...j, foundAt: j.foundAt ?? j.postedAt, dismissedAt: dismissed.has(j.id) ? j.postedAt : null }))
-    .filter((j) => !mock.exclude(j.id) && (filters.includeHidden || !dismissed.has(j.id)))
+    .filter((j) => !mock.exclude(j.id) && (filters.includeHidden || !dismissed.has(j.id) || keep.includes(j.id)))
     .filter((j) => new Date(j.foundAt).getTime() >= since.getTime())
     .filter((j) => j.fraudRating === null || j.fraudRating < mock.maxFraud)
     .filter((j) => words.every((w) => `${j.positionName} ${j.companyName} ${j.description}`.toLowerCase().includes(w)))
@@ -497,10 +511,7 @@ export async function getPastJobs(
     .filter((j) => !filters.unratedOnly || j.matchRating === null)
     .sort(comparePastJobs(sort));
   return {
-    items: all.slice(offset, offset + pageSize),
-    total: all.length,
-    page: Math.floor(offset / pageSize) + 1,
-    pageSize,
+    ...pageOf(all, page, pageSize),
     since: since.toISOString(),
     windowMonths: PAST_JOBS_WINDOW_MONTHS,
     maxFraudRating: mock.maxFraud,

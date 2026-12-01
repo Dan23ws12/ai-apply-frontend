@@ -10,17 +10,15 @@ import { useJobs } from '../context/JobsContext';
 import type { Job } from '../types';
 import { formatDate, formatRelative } from '../utils/format';
 
-/** Finds a job from navigation state, local lists or the API. */
+/** Finds a job from navigation state, the search results, open application tabs or the API. */
 export function useJob(jobId: string | undefined) {
   const location = useLocation();
-  const { search, savedJobs, appliedJobs, applicationTabs } = useJobs();
+  const { search, applicationTabs } = useJobs();
   const fromState = (location.state as { job?: Job } | null)?.job;
   const local =
     (fromState?.id === jobId ? fromState : undefined) ??
     search.results?.find((j) => j.id === jobId) ??
-    savedJobs.find((j) => j.id === jobId) ??
-    applicationTabs.find((j) => j.id === jobId) ??
-    appliedJobs.find((a) => a.job.id === jobId)?.job;
+    applicationTabs.find((j) => j.id === jobId);
 
   const [fetched, setFetched] = useState<{ id: string; job: Job | null } | null>(null);
 

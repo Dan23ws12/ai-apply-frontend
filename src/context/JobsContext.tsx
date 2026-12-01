@@ -7,15 +7,27 @@ import type { AppliedJob, ApplicationDocuments, Job, JobSearchFilters } from '..
 import { useAuth } from './AuthContext';
 import { clearSearchCache, readSearchCache } from '../utils/searchCache';
 import { usePersistentState } from './usePersistentState';
+import { pageOf, type Paged } from '../utils/pagination';
 
 /**
  * Saved jobs, applied jobs, open application tabs and the last search.
- * Real mode: saved / applied lists come from the backend (/api/jobs/saved, /applied) and
- * every change is sent to it. Mock mode: they are kept in this browser.
+ * Real mode: the context holds only the ids of saved / applied jobs (/api/jobs/saved/ids,
+ * /applied/ids), so any job can show its Saved / Applied state; the lists themselves are loaded
+ * one page (jobs) at a time with loadSavedPage / loadAppliedPage. Every change is sent to the
+ * backend. Mock mode: the full lists are kept in this browser and paged here.
  */
 interface JobsContextValue {
-  savedJobs: Job[];
-  appliedJobs: AppliedJob[];
+  /** How many jobs are saved (not applied) / applied, for the sidebar counts. */
+  savedCount: number;
+  appliedCount: number;
+  /** One page (jobs) of the saved jobs, newest first. */
+  loadSavedPage: (page: number) => Promise<Paged<Job>>;
+  /** One page (jobs) of the applied jobs, newest first, with fresh document links. */
+  loadAppliedPage: (page: number) => Promise<Paged<AppliedJob>>;
+  /** Changes after a save, un-save or "applied" has reached the backend, so paged lists reload. */
+  listsVersion: number;
+  /** False until the saved / applied ids have loaded (real mode), so isSaved can't be trusted yet. */
+  idsReady: boolean;
   /** Jobs with an open tab on the Job applications page (kept in this browser). */
   applicationTabs: Job[];
   isSaved: (id: string) => boolean;
@@ -26,8 +38,6 @@ interface JobsContextValue {
   closeApplicationTab: (id: string) => void;
   /** Records the application and removes the job from saved jobs and open tabs. */
   markApplied: (job: Job, documents: ApplicationDocuments) => Promise<void>;
-  /** Reloads the applied list (fresh document links). */
-  refreshApplied: () => Promise<void>;
   /** Last failed save / unsave / load, shown in a banner. */
   error: string | null;
   clearError: () => void;
@@ -72,18 +82,24 @@ function initialSearch(userId: string | undefined): SearchState {
 
 const JobsContext = createContext<JobsContextValue | null>(null);
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+const withId = (ids: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set(ids).add(id);
+const withoutId = (ids: ReadonlySet<string>, id: string): ReadonlySet<string> => {
+  const next = new Set(ids);
+  next.delete(id);
+  return next;
+};
 
 export function JobsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  // Mock mode keeps these in localStorage; real mode loads them from the API (memory only).
+  // Mock mode keeps the lists in localStorage; real mode keeps only the ids (memory only).
   const [localSaved, setLocalSaved] = usePersistentState<Job[]>('aja.savedJobs', []);
   const [localApplied, setLocalApplied] = usePersistentState<AppliedJob[]>('aja.appliedJobs', []);
-  const [remoteSaved, setRemoteSaved] = useState<Job[]>([]);
-  const [remoteApplied, setRemoteApplied] = useState<AppliedJob[]>([]);
-  const savedJobs = api.USE_MOCKS ? localSaved : remoteSaved;
-  const appliedJobs = api.USE_MOCKS ? localApplied : remoteApplied;
-  const setSaved = api.USE_MOCKS ? setLocalSaved : setRemoteSaved;
-  const setApplied = api.USE_MOCKS ? setLocalApplied : setRemoteApplied;
+  const [savedIds, setSavedIds] = useState<ReadonlySet<string>>(new Set());
+  const [appliedIds, setAppliedIds] = useState<ReadonlySet<string>>(new Set());
+  const [listsVersion, setListsVersion] = useState(0);
+  const [idsLoaded, setIdsLoaded] = useState(false);
+  const idsReady = api.USE_MOCKS || idsLoaded;
+  const bumpLists = useCallback(() => setListsVersion((v) => v + 1), []);
 
   const [applicationTabs, setApplicationTabs] = usePersistentState<Job[]>('aja.applicationTabs', []);
   const [error, setError] = useState<string | null>(null);
@@ -101,25 +117,22 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     setSearch(initialSearch(user?.id));
   }, [user?.id]);
 
-  const refreshApplied = useCallback(async () => {
-    if (api.USE_MOCKS) return;
-    setRemoteApplied(await api.getAppliedJobs());
-  }, []);
-
-  // Load the lists after sign-in; clear them on sign-out.
+  // Load the ids after sign-in; clear them on sign-out.
   useEffect(() => {
     if (api.USE_MOCKS) return;
+    setIdsLoaded(false);
     if (!user) {
-      setRemoteSaved([]);
-      setRemoteApplied([]);
+      setSavedIds(new Set());
+      setAppliedIds(new Set());
       return;
     }
     let cancelled = false;
-    Promise.all([api.getSavedJobs(), api.getAppliedJobs()]).then(
+    Promise.all([api.getSavedJobIds(), api.getAppliedJobIds()]).then(
       ([saved, applied]) => {
         if (cancelled) return;
-        setRemoteSaved(saved);
-        setRemoteApplied(applied);
+        setSavedIds(new Set(saved));
+        setAppliedIds(new Set(applied));
+        setIdsLoaded(true);
       },
       (err) => !cancelled && setError(message(err, 'Could not load your saved and applied jobs')),
     );
@@ -128,36 +141,64 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     };
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isSaved = useCallback((id: string) => savedJobs.some((j) => j.id === id), [savedJobs]);
-  const isApplied = useCallback((id: string) => appliedJobs.some((a) => a.job.id === id), [appliedJobs]);
+  const isApplied = useCallback(
+    (id: string) => (api.USE_MOCKS ? localApplied.some((a) => a.job.id === id) : appliedIds.has(id)),
+    [localApplied, appliedIds],
+  );
+  // Applied jobs leave the saved list.
+  const isSaved = useCallback(
+    (id: string) => !isApplied(id) && (api.USE_MOCKS ? localSaved.some((j) => j.id === id) : savedIds.has(id)),
+    [localSaved, savedIds, isApplied],
+  );
+  const savedCount = api.USE_MOCKS
+    ? localSaved.filter((j) => !isApplied(j.id)).length
+    : [...savedIds].filter((id) => !appliedIds.has(id)).length;
+  const appliedCount = api.USE_MOCKS ? localApplied.length : appliedIds.size;
 
-  // Save / unsave update the list straight away and undo the change if the API call fails.
+  // Mock lists through a ref, so the loaders keep one identity and always read the latest list.
+  const mockLists = useRef({ localSaved, localApplied });
+  mockLists.current = { localSaved, localApplied };
+  const loadSavedPage = useCallback(async (page: number) => {
+    if (!api.USE_MOCKS) return api.getSavedJobs(page);
+    const { localSaved: saved, localApplied: applied } = mockLists.current;
+    return pageOf(saved.filter((j) => !applied.some((a) => a.job.id === j.id)), page);
+  }, []);
+  const loadAppliedPage = useCallback(async (page: number) => {
+    if (!api.USE_MOCKS) return api.getAppliedJobs(page);
+    return pageOf(mockLists.current.localApplied, page);
+  }, []);
+
+  // Save / unsave update the state straight away and undo the change if the API call fails.
   const saveJob = useCallback(
     (job: Job) => {
-      setSaved((list) => (list.some((j) => j.id === job.id) ? list : [job, ...list]));
-      if (api.USE_MOCKS) return;
-      api.saveJob(job.id).then(
-        (fresh) => setRemoteSaved((list) => list.map((j) => (j.id === fresh.id ? fresh : j))),
-        (err) => {
-          setRemoteSaved((list) => list.filter((j) => j.id !== job.id));
-          setError(message(err, 'Could not save the job'));
-        },
-      );
+      if (api.USE_MOCKS) {
+        setLocalSaved((list) => (list.some((j) => j.id === job.id) ? list : [job, ...list]));
+        bumpLists();
+        return;
+      }
+      setSavedIds((ids) => withId(ids, job.id));
+      api.saveJob(job.id).then(bumpLists, (err) => {
+        setSavedIds((ids) => withoutId(ids, job.id));
+        setError(message(err, 'Could not save the job'));
+      });
     },
-    [setSaved],
+    [setLocalSaved, bumpLists],
   );
 
   const unsaveJob = useCallback(
     (id: string) => {
-      const removed = savedJobs.find((j) => j.id === id);
-      setSaved((list) => list.filter((j) => j.id !== id));
-      if (api.USE_MOCKS) return;
-      api.unsaveJob(id).catch((err) => {
-        if (removed) setRemoteSaved((list) => [removed, ...list]);
+      if (api.USE_MOCKS) {
+        setLocalSaved((list) => list.filter((j) => j.id !== id));
+        bumpLists();
+        return;
+      }
+      setSavedIds((ids) => withoutId(ids, id));
+      api.unsaveJob(id).then(bumpLists, (err) => {
+        setSavedIds((ids) => withId(ids, id));
         setError(message(err, 'Could not remove the job from saved jobs'));
       });
     },
-    [savedJobs, setSaved],
+    [setLocalSaved, bumpLists],
   );
 
   const openApplicationTab = useCallback(
@@ -172,25 +213,32 @@ export function JobsProvider({ children }: { children: ReactNode }) {
   /** Throws if the backend refuses, so the caller can show the error where the user clicked. */
   const markApplied = useCallback(
     async (job: Job, documents: ApplicationDocuments) => {
-      const entry: AppliedJob = api.USE_MOCKS
-        ? { job, documents, appliedAt: new Date().toISOString() }
-        : await api.markApplied(job.id);
-      setApplied((list) => [entry, ...list.filter((a) => a.job.id !== job.id)]);
-      setSaved((list) => list.filter((j) => j.id !== job.id));
+      if (api.USE_MOCKS) {
+        const entry: AppliedJob = { job, documents, appliedAt: new Date().toISOString() };
+        setLocalApplied((list) => [entry, ...list.filter((a) => a.job.id !== job.id)]);
+        setLocalSaved((list) => list.filter((j) => j.id !== job.id));
+      } else {
+        await api.markApplied(job.id);
+        setAppliedIds((ids) => withId(ids, job.id));
+        setSavedIds((ids) => withoutId(ids, job.id));
+      }
       setApplicationTabs((tabs) => tabs.filter((j) => j.id !== job.id));
+      bumpLists();
     },
-    [setApplied, setSaved, setApplicationTabs],
+    [setLocalApplied, setLocalSaved, setApplicationTabs, bumpLists],
   );
 
   const clearError = useCallback(() => setError(null), []);
 
   const value = useMemo(
     () => ({
-      savedJobs, appliedJobs, applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
-      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search, setSearch, resetSearch,
+      savedCount, appliedCount, loadSavedPage, loadAppliedPage, listsVersion, idsReady,
+      applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
+      openApplicationTab, closeApplicationTab, markApplied, error, clearError, search, setSearch, resetSearch,
     }),
-    [savedJobs, appliedJobs, applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
-      openApplicationTab, closeApplicationTab, markApplied, refreshApplied, error, clearError, search, resetSearch],
+    [savedCount, appliedCount, loadSavedPage, loadAppliedPage, listsVersion, idsReady,
+      applicationTabs, isSaved, isApplied, saveJob, unsaveJob,
+      openApplicationTab, closeApplicationTab, markApplied, error, clearError, search, resetSearch],
   );
   return <JobsContext.Provider value={value}>{children}</JobsContext.Provider>;
 }

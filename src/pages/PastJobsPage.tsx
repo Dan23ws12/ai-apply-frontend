@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, Clock, EyeOff, History, Loader2, RefreshCw, RotateCcw, Search, SearchX, Sparkles, Undo2 } from 'lucide-react';
+import { AlertCircle, Clock, EyeOff, History, Loader2, RefreshCw, RotateCcw, Search, SearchX, Sparkles } from 'lucide-react';
 import * as api from '../api/client';
 import { ApplyButton, HideJobButton, SaveJobButton } from '../components/JobActions';
 import { JobCard } from '../components/JobCard';
@@ -13,8 +13,9 @@ import type {
   DatePostedRange, Job, JobLocationType, JobType, PastJobsFilters, PastJobsResponse, PastJobsSort, SearchRun, SearchWebsite,
 } from '../types';
 import { formatDate, formatRelative } from '../utils/format';
+import { Pagination } from '../components/Pagination';
+import { JOBS_PAGE_SIZE, parsePage, rangeText } from '../utils/pagination';
 
-const PAGE_SIZE = 25;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Show "Leaves this list in N days" this close to the cutoff. */
 const LEAVING_SOON_DAYS = 7;
@@ -41,7 +42,7 @@ function pick<T extends string>(value: string | null, allowed: readonly T[]): T[
 }
 
 /** No "websites" in the URL = "All websites" (the backend's full list, so the URL never needs it). */
-function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJobsSort; allWebsites: boolean } {
+function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJobsSort; allWebsites: boolean; page: number } {
   const datePosted = sp.get('datePosted');
   const sort = sp.get('sort');
   return {
@@ -59,6 +60,7 @@ function readUrl(sp: URLSearchParams): { filters: PastJobsFilters; sort: PastJob
     },
     sort: SORT_OPTIONS.some((o) => o.value === sort) ? (sort as PastJobsSort) : 'match',
     allWebsites: !sp.has('websites'),
+    page: parsePage(sp.get('page')),
   };
 }
 
@@ -100,21 +102,24 @@ export function PastJobsPage() {
   const [allWebsites, setAllWebsites] = useState(initial.allWebsites);
   const { sites } = useJobSites();
 
-  const { isSaved, isApplied, setSearch } = useJobs();
+  const { isSaved, isApplied, setSearch, listsVersion } = useJobs();
   const { settings } = useSettings();
   const navigate = useNavigate();
 
   const [items, setItems] = useState<Job[]>([]);
   const [meta, setMeta] = useState<Omit<PastJobsResponse, 'items'> | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [runs, setRuns] = useState<SearchRun[]>([]);
   const [rating, setRating] = useState<Set<string>>(new Set());
   const [ratingAll, setRatingAll] = useState(false);
-  /** Last dismissed job, for Undo. */
-  const [undo, setUndo] = useState<Job | null>(null);
+  /**
+   * Jobs hidden while this page has been open. They stay listed (marked hidden, with Unhide) until
+   * the page is reloaded or left: this state is lost then, so the next load leaves them out.
+   * Sent with every load, so paging and filtering keep them in their place meanwhile.
+   */
+  const keepRef = useRef<string[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
 
   // Text inputs wait until typing pauses; everything else applies at once.
@@ -127,11 +132,27 @@ export function PastJobsPage() {
   );
   const noWebsite = !allWebsites && filters.websites.length === 0;
 
-  // Mirror filters and sort in the URL (replace, so typing doesn't fill the history).
+  // The page (jobs) is kept with the filters and sort it was chosen for: new filters or sort
+  // start again at page 1 in the same render, before any request or URL update. (Reading it back
+  // from the URL instead races with the URL update and can bring the old page back.)
+  const filterKey = toUrl(effective, sort, allWebsites).toString();
+  const [pageState, setPageState] = useState(() => ({ page: initial.page, key: filterKey }));
+  const requestedPage = pageState.key === filterKey ? pageState.page : 1;
+  const setPage = (next: number, opts: { scroll?: boolean } = {}) => {
+    setPageState({ page: next, key: filterKey });
+    if (opts.scroll !== false) window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  /** Filters and page of the jobs on screen. A reload of the same view (a refill) keeps them shown. */
+  const [loadedView, setLoadedView] = useState<string | null>(null);
+  const newView = loadedView !== `${filterKey}|${requestedPage}`;
+
+  // Mirror filters, sort and page in the URL (replace, so typing doesn't fill the history), so a
+  // reload or "Back" from a job's page shows the same jobs.
   useEffect(() => {
-    const next = toUrl(effective, sort, allWebsites);
+    const next = new URLSearchParams(filterKey);
+    if (requestedPage > 1) next.set('page', String(requestedPage));
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
-  }, [effective, sort, allWebsites]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filterKey, requestedPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mockOptions = useMemo(
     () => ({ maxFraud: settings.maxFraudRating, exclude: (id: string) => isSaved(id) || isApplied(id) }),
@@ -140,7 +161,9 @@ export function PastJobsPage() {
   const mockRef = useRef(mockOptions);
   mockRef.current = mockOptions;
 
-  // Load page 1 whenever the filters or sort change. A newer request wins over an older one.
+  // Load the page (jobs) whenever it, the filters or the sort change, and after a job is saved or
+  // applied to (so the page refills). Hiding a job doesn't reload: it stays until the page is
+  // reloaded or left. A newer request wins over an older one.
   const requestId = useRef(0);
   useEffect(() => {
     if (noWebsite) {
@@ -152,34 +175,22 @@ export function PastJobsPage() {
     const id = ++requestId.current;
     setLoading(true);
     setError(null);
-    api.getPastJobs(effective, sort, 0, PAGE_SIZE, mockRef.current).then(
-      ({ items: page, ...rest }) => {
+    api.getPastJobs(effective, sort, requestedPage, JOBS_PAGE_SIZE, mockRef.current, keepRef.current).then(
+      ({ items: jobs, ...rest }) => {
         if (id !== requestId.current) return;
-        setItems(page);
+        setItems(jobs);
         setMeta(rest);
+        setLoadedView(`${filterKey}|${rest.page}`);
+        // A page past the end (e.g. its last job was just saved) came back as the last page.
+        if (rest.page !== requestedPage) setPage(rest.page, { scroll: false });
       },
       (err) => id === requestId.current && setError(err instanceof Error ? err.message : 'Could not load past jobs'),
     ).finally(() => id === requestId.current && setLoading(false));
-  }, [effective, sort, noWebsite, reloadKey]);
+  }, [effective, sort, noWebsite, reloadKey, requestedPage, listsVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     api.getSearchRuns().then(setRuns, () => setRuns([]));
   }, []);
-
-  const loadMore = async () => {
-    if (!meta) return;
-    setLoadingMore(true);
-    try {
-      // Continue after the jobs still listed (saved and hidden jobs have left the server's list too).
-      const { items: page, ...rest } = await api.getPastJobs(effective, sort, visible.length, PAGE_SIZE, mockRef.current);
-      setItems((list) => [...list, ...page.filter((j) => !list.some((x) => x.id === j.id))]);
-      setMeta(rest);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load more jobs');
-    } finally {
-      setLoadingMore(false);
-    }
-  };
 
   const update = (patch: Partial<PastJobsFilters>) => setFilters((f) => ({ ...f, ...patch }));
   const isFiltered = toUrl({ ...filters, query: filters.query.trim(), location: filters.location.trim() }, 'match', allWebsites).toString() !== '';
@@ -188,7 +199,7 @@ export function PastJobsPage() {
     setAllWebsites(true);
   };
 
-  // Jobs saved or applied to from this page leave the list straight away.
+  // Jobs saved or applied to from this page leave the list straight away (the page then reloads).
   const visible = items.filter((j) => !isSaved(j.id) && !isApplied(j.id));
   const hiddenCount = items.length - visible.length;
   const total = Math.max(0, (meta?.total ?? 0) - hiddenCount);
@@ -197,41 +208,18 @@ export function PastJobsPage() {
   const setHidden = (id: string, dismissedAt: string | null) =>
     setItems((list) => list.map((j) => (j.id === id ? { ...j, dismissedAt } : j)));
 
+  /**
+   * "Hide": saved to the backend at once, but the job stays on the list, marked hidden with its
+   * icon switched to Unhide, until the page is reloaded or left.
+   */
   const dismiss = async (job: Job) => {
-    // With "Include hidden jobs" ticked the job stays on the list, now marked hidden (with Unhide).
-    if (filters.includeHidden) {
-      setHidden(job.id, new Date().toISOString());
-      try {
-        await api.dismissJob(job.id);
-      } catch (err) {
-        setHidden(job.id, null);
-        setError(err instanceof Error ? err.message : 'Could not hide the job');
-      }
-      return;
-    }
-    setItems((list) => list.filter((j) => j.id !== job.id));
-    setMeta((m) => (m ? { ...m, total: m.total - 1 } : m));
-    setUndo(job);
+    if (!keepRef.current.includes(job.id)) keepRef.current = [...keepRef.current, job.id];
+    setHidden(job.id, new Date().toISOString());
     try {
       await api.dismissJob(job.id);
     } catch (err) {
-      setItems((list) => [...list, job].sort(api.comparePastJobs(sort)));
-      setMeta((m) => (m ? { ...m, total: m.total + 1 } : m));
-      setUndo(null);
+      setHidden(job.id, null);
       setError(err instanceof Error ? err.message : 'Could not hide the job');
-    }
-  };
-
-  const undoDismiss = async () => {
-    const job = undo;
-    if (!job) return;
-    setUndo(null);
-    try {
-      await api.undismissJob(job.id);
-      setItems((list) => [...list, job].sort(api.comparePastJobs(sort)));
-      setMeta((m) => (m ? { ...m, total: m.total + 1 } : m));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not undo');
     }
   };
 
@@ -245,13 +233,6 @@ export function PastJobsPage() {
       setError(err instanceof Error ? err.message : 'Could not unhide the job');
     }
   };
-
-  // Hide the Undo bar after a while.
-  useEffect(() => {
-    if (!undo) return;
-    const t = setTimeout(() => setUndo(null), 8000);
-    return () => clearTimeout(t);
-  }, [undo]);
 
   // Jobs with a "Rate now" request running. A ref (not only state) so a fast double click can't
   // send a second request before the button re-renders as disabled.
@@ -366,7 +347,14 @@ export function PastJobsPage() {
     return (
       <>
         {job.dismissedAt && (
-          <span className="job-note-hidden" title={`Hidden on ${formatDate(job.dismissedAt)}`}>
+          <span
+            className="job-note-hidden"
+            title={
+              filters.includeHidden
+                ? `Hidden on ${formatDate(job.dismissedAt)}`
+                : `Hidden on ${formatDate(job.dismissedAt)}. It leaves this list when you reload or leave the page.`
+            }
+          >
             <EyeOff size={13} /> Hidden
           </span>
         )}
@@ -474,17 +462,9 @@ export function PastJobsPage() {
           </div>
         </div>
       )}
-      {undo && (
-        <div className="banner banner-info" role="status">
-          <EyeOff size={16} /> <span>“{undo.positionName}” is hidden from Past Jobs.</span>
-          <div className="banner-actions">
-            <button type="button" className="btn btn-secondary" onClick={undoDismiss}><Undo2 size={16} /> Undo</button>
-          </div>
-        </div>
-      )}
 
       <section aria-live="polite" aria-busy={loading}>
-        {loading ? (
+        {loading && newView ? (
           <div className="job-list">
             {[0, 1, 2].map((i) => <div key={i} className="job-card skeleton" />)}
           </div>
@@ -507,7 +487,7 @@ export function PastJobsPage() {
         ) : (
           <>
             <div className="list-toolbar">
-              <p className="result-count">{total} job{total === 1 ? '' : 's'}</p>
+              <p className="result-count">{meta ? rangeText(meta.page, meta.pageSize, total) : `${total} jobs`}</p>
               {isFiltered && <button type="button" className="link-btn" onClick={resetFilters}>Reset filters</button>}
               <span className="spacer" />
               {meta && !api.USE_MOCKS && (
@@ -543,13 +523,7 @@ export function PastJobsPage() {
                 />
               ))}
             </div>
-            {meta && visible.length < total && (
-              <div className="list-footer">
-                <button type="button" className="btn btn-secondary" disabled={loadingMore} onClick={loadMore}>
-                  {loadingMore && <Loader2 size={16} className="spin" />} Load more
-                </button>
-              </div>
-            )}
+            {meta && <Pagination page={meta.page} totalPages={meta.totalPages} onPageChange={setPage} disabled={loading} />}
           </>
         )}
       </section>
