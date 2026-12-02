@@ -272,5 +272,8 @@ export interface AppliedListQuery {
 export interface AppliedSummary {
   counts: Record<AppliedStatus, number>;
   total: number;
+  /** The next interviews (up to 10), soonest first. */
   upcomingInterviews: Job[];
+  /** How many interviews are coming up in all. */
+  upcomingCount: number;
 }

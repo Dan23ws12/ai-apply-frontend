@@ -4,7 +4,7 @@ import { AlertCircle, BarChart3, CalendarCheck, Construction, PhoneCall, Send, T
 import { StatusBadge, statusLabel, useStatusOptions } from '../components/ApplicationStatus';
 import { useJobs } from '../context/JobsContext';
 import type { AppliedSummary } from '../types';
-import { APPLIED_STATUSES, formatDay } from '../utils/applicationStatus';
+import { APPLIED_STATUSES } from '../utils/applicationStatus';
 
 export function DashboardPage() {
   const { loadAppliedSummary, listsVersion } = useJobs();
@@ -29,7 +29,7 @@ export function DashboardPage() {
     { label: 'Application frequency', icon: TrendingUp, value: '—' },
     { label: 'Call-back rate', icon: PhoneCall, value: '—' },
     { label: 'Interview rate', icon: Users, value: '—' },
-    { label: 'Interviews scheduled', icon: CalendarCheck, value: summary ? String(upcoming.length) : '—' },
+    { label: 'Interviews scheduled', icon: CalendarCheck, value: summary ? String(summary.upcomingCount) : '—' },
     { label: 'Applications by website', icon: BarChart3, value: '—' },
   ];
 
@@ -77,7 +77,7 @@ export function DashboardPage() {
             {upcoming.map((job) => (
               <li key={job.id}>
                 <span><Link to={`/jobs/${job.id}`} className="link">{job.positionName}</Link> · {job.companyName}</span>
-                <span><StatusBadge job={job} options={options} /> <span className="muted">around {formatDay(job.interviewDate!)}</span></span>
+                <StatusBadge job={job} options={options} />
               </li>
             ))}
           </ul>

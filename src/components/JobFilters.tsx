@@ -6,11 +6,11 @@ import type { DatePostedRange, JobLocationType, JobSearchFilters, JobType } from
 
 // Filter fields shared by Job Search, Past Jobs (through JobFilters) and Job Applications.
 
-export function LocationFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function LocationFilter({ value, onChange, maxLength }: { value: string; onChange: (v: string) => void; maxLength?: number }) {
   return (
     <label className="field">
       <span className="field-label">Location</span>
-      <input type="text" placeholder="e.g. Toronto, ON" value={value} onChange={(e) => onChange(e.target.value)} />
+      <input type="text" placeholder="e.g. Toronto, ON" maxLength={maxLength} value={value} onChange={(e) => onChange(e.target.value)} />
     </label>
   );
 }

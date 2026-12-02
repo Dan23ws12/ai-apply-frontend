@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, ArrowDown, ArrowUp, CalendarRange, ExternalLink, FileCheck2, FileText, FilterX, History, Loader2, SearchX,
@@ -40,7 +40,7 @@ function useDebounced<T>(value: T, ms = 300): T {
  */
 export function AppliedJobsTable() {
   const { loadAppliedPage, listsVersion, appliedCount } = useJobs();
-  const { siteLabel } = useJobSites();
+  const { siteLabel, sites } = useJobSites();
   const { options: statusOptions, error: statusOptionsError } = useStatusOptions();
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = usePageParam();
@@ -51,13 +51,44 @@ export function AppliedJobsTable() {
   /** Bumped to reload the page (e.g. after another tab's change finished). */
   const [reloads, setReloads] = useState(0);
 
+  // Every URL change starts from the URL as it is now (the router updates it in a transition, so
+  // `filters` from this render can be behind), and goes back to page 1.
+  const changeUrl = useCallback(
+    (fn: (f: ApplicationFilters, s: ApplicationSort) => [ApplicationFilters, ApplicationSort]) =>
+      setSearchParams((prev) => {
+        const cur = readFiltersFromUrl(prev);
+        return filtersToUrl(...fn(cur.filters, cur.sort));
+      }, { replace: true }),
+    [setSearchParams],
+  );
+  const update = (patch: Partial<ApplicationFilters>) => changeUrl((f, s) => [{ ...f, ...patch }, s]);
+
+  // The text boxes keep their own text (typing never waits on the URL) and write it to the URL once
+  // typing pauses. A URL change made elsewhere (Back, Clear filters, a link) fills the boxes again.
+  const urlText = { company: filters.company, position: filters.position, location: filters.location };
+  const [text, setText] = useState(urlText);
+  const written = useRef(urlText);
+  useEffect(() => {
+    const w = written.current;
+    if (urlText.company === w.company && urlText.position === w.position && urlText.location === w.location) return;
+    written.current = urlText;
+    setText(urlText);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlText.company, urlText.position, urlText.location]);
+  const typed = useDebounced(text);
+  useEffect(() => {
+    const w = written.current;
+    if (typed.company === w.company && typed.position === w.position && typed.location === w.location) return;
+    written.current = typed;
+    changeUrl((f, s) => [{ ...f, ...typed }, s]);
+  }, [typed, changeUrl]);
+
   const today = localDay(new Date());
   const range = checkDateRange(filters.appliedFrom, filters.appliedTo, today);
-  // Text filters wait until typing pauses; the rest apply straight away.
-  const company = useDebounced(filters.company);
-  const position = useDebounced(filters.position);
-  const location = useDebounced(filters.location);
-  const query = toApiQuery({ ...filters, company, position, location }, range, sort);
+  // Sites the backend doesn't list (e.g. a stale bookmark) are left out rather than refused.
+  const known = new Set(sites.map((s) => s.value));
+  const websites = sites.length ? filters.websites.filter((w) => known.has(w)) : filters.websites;
+  const query = toApiQuery({ ...filters, websites }, range, sort);
   const queryKey = JSON.stringify(query);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const load = useCallback((p: number) => loadAppliedPage(p, query), [loadAppliedPage, queryKey]);
@@ -65,13 +96,14 @@ export function AppliedJobsTable() {
   // when the page, filters or sort change, and after a job is applied to or changes status.
   const { data, loading, error } = usePagedList(load, page, `${listsVersion}:${reloads}`, (p) => setPage(p, { replace: true }));
 
-  const update = (patch: Partial<ApplicationFilters>) => setSearchParams(filtersToUrl({ ...filters, ...patch }, sort), { replace: true });
-  const clear = () => setSearchParams(filtersToUrl(EMPTY_APPLICATION_FILTERS, sort), { replace: true });
+  const clear = () => {
+    const empty = { company: '', position: '', location: '' };
+    written.current = empty;
+    setText(empty);
+    changeUrl((_f, s) => [EMPTY_APPLICATION_FILTERS, s]);
+  };
   const setSort = (key: ApplicationSortKey) =>
-    setSearchParams(
-      filtersToUrl(filters, { key, dir: sort.key === key ? (sort.dir === 'asc' ? 'desc' : 'asc') : key === 'appliedAt' || key === 'match' ? 'desc' : 'asc' }),
-      { replace: true },
-    );
+    changeUrl((f, s) => [f, { key, dir: s.key === key ? (s.dir === 'asc' ? 'desc' : 'asc') : key === 'appliedAt' || key === 'match' ? 'desc' : 'asc' }]);
   const setPendingFor = (id: string, on: boolean) =>
     setPending((cur) => {
       const next = new Set(cur);
@@ -81,7 +113,7 @@ export function AppliedJobsTable() {
     });
 
   const errorBanner = error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>;
-  const filtered = hasFilters(filters);
+  const filtered = hasFilters(filters) || !!(text.company || text.position || text.location);
 
   if (!data && loading) {
     return (
@@ -121,11 +153,23 @@ export function AppliedJobsTable() {
             ))}
           </div>
         </div>
-        <ApplicationFiltersRow filters={filters} onChange={update} range={range} today={today} statusLabels={statusOptions?.statuses ?? []} />
+        <ApplicationFiltersRow
+          filters={{ ...filters, ...text }}
+          onChange={(patch) => {
+            const { company, position, location, ...rest } = patch;
+            if (company !== undefined || position !== undefined || location !== undefined) {
+              setText((t) => ({ company: company ?? t.company, position: position ?? t.position, location: location ?? t.location }));
+            }
+            if (Object.keys(rest).length) update(rest);
+          }}
+          range={range}
+          today={today}
+          statusLabels={statusOptions?.statuses ?? []}
+        />
         <div className="results-bar">
           <span className="muted" aria-live="polite">
-            {data ? rangeText(data.page, data.pageSize, data.total, 'application') : ''}
-            {data && filtered ? ` (of ${appliedCount} in all)` : ''}
+            {data && !error ? rangeText(data.page, data.pageSize, data.total, 'application') : ''}
+            {data && !error && filtered ? ` (of ${appliedCount} in all)` : ''}
           </span>
           {filtered && (
             <button type="button" className="btn btn-secondary" onClick={clear}>
@@ -135,7 +179,7 @@ export function AppliedJobsTable() {
         </div>
       </section>
 
-      {!data || data.total === 0 ? (
+      {error ? null : !data || data.total === 0 ? (
         <div className="empty-state">
           <SearchX size={36} />
           <h2>No applications match these filters</h2>
@@ -184,19 +228,16 @@ export function AppliedJobsTable() {
                             <span className="status pending-note" role="status"><Loader2 size={14} className="spin" /> Status change pending…</span>
                           ) : (
                             <div className="status-actions">
-                              <select
-                                aria-label={`Change status of ${job.positionName}`}
-                                className="status-select"
-                                value=""
+                              <button
+                                type="button"
+                                className="btn btn-secondary status-change-btn"
+                                aria-label={`Change status of ${job.positionName} at ${job.companyName}`}
                                 disabled={!statusOptions}
-                                onChange={(e) => e.target.value && setDialog({ kind: 'status', entry, status: e.target.value as AppliedStatus })}
+                                onClick={() => setDialog({ kind: 'status', entry, status: (job.applicationStatus ?? 'APPLIED') as AppliedStatus })}
                               >
-                                <option value="">Change…</option>
-                                {statusOptions?.statuses.map((o) => (
-                                  <option key={o.value} value={o.value}>{o.label}</option>
-                                ))}
-                              </select>
-                              <button type="button" className="btn btn-icon" title="Status history" aria-label={`Status history of ${job.positionName}`}
+                                Change status
+                              </button>
+                              <button type="button" className="btn btn-secondary btn-icon" title="Status history" aria-label={`Status history of ${job.positionName}`}
                                 disabled={!statusOptions} onClick={() => setDialog({ kind: 'history', entry })}>
                                 <History size={16} />
                               </button>
@@ -252,6 +293,9 @@ function SortHeader({ label, k, sort, onSort }: { label: string; k: ApplicationS
   );
 }
 
+/** The backend accepts up to 200 characters per text filter. */
+const TEXT_MAX = 200;
+
 function ApplicationFiltersRow({
   filters, onChange, range, today, statusLabels,
 }: {
@@ -266,11 +310,11 @@ function ApplicationFiltersRow({
     <div className="filters applied-filter-grid">
       <label className="field">
         <span className="field-label">Company</span>
-        <input type="search" placeholder="e.g. Shopify" value={filters.company} onChange={(e) => onChange({ company: e.target.value })} />
+        <input type="search" placeholder="e.g. Shopify" maxLength={TEXT_MAX} value={filters.company} onChange={(e) => onChange({ company: e.target.value })} />
       </label>
       <label className="field">
         <span className="field-label">Position</span>
-        <input type="search" placeholder="e.g. Data analyst" value={filters.position} onChange={(e) => onChange({ position: e.target.value })} />
+        <input type="search" placeholder="e.g. Data analyst" maxLength={TEXT_MAX} value={filters.position} onChange={(e) => onChange({ position: e.target.value })} />
       </label>
       <label className="field">
         <span className="field-label">Applied from</span>
@@ -293,7 +337,7 @@ function ApplicationFiltersRow({
           ))}
         </select>
       </label>
-      <LocationFilter value={filters.location} onChange={(location) => onChange({ location })} />
+      <LocationFilter value={filters.location} onChange={(location) => onChange({ location })} maxLength={TEXT_MAX} />
       <MultiSelectDropdown
         label="Job search website"
         options={siteOptions}

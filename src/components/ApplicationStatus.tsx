@@ -56,21 +56,50 @@ export function StatusBadge({ job, options }: { job: AppliedJob['job']; options:
 
 // ───────────────────────────── Modal ─────────────────────────────
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
 function Modal({ title, onClose, children, closeDisabled }: { title: string; onClose: () => void; children: ReactNode; closeDisabled?: boolean }) {
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
+  // Read through refs, so a re-render of the page (a new onClose) never moves the focus.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const closeDisabledRef = useRef(closeDisabled);
+  closeDisabledRef.current = closeDisabled;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !closeDisabled && onClose();
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const root = ref.current!;
+    // Start in the form, not on the Close button.
+    (root.querySelector<HTMLElement>(`.modal-body :is(${FOCUSABLE})`) ?? root.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !closeDisabledRef.current) closeRef.current();
+      if (e.key !== 'Tab') return;
+      // Keep Tab inside the dialog.
+      const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
     document.addEventListener('keydown', onKey);
-    ref.current?.querySelector<HTMLElement>('select, input, textarea, button')?.focus();
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, closeDisabled]);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      // Back to the button that opened the dialog.
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !closeDisabled && onClose()}>
       <div className="modal card" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref}>
         <header className="modal-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="btn btn-icon" aria-label="Close" onClick={onClose} disabled={closeDisabled}>
+          <button type="button" className="btn btn-secondary btn-icon" aria-label="Close" onClick={onClose} disabled={closeDisabled}>
             <X size={16} />
           </button>
         </header>
@@ -117,8 +146,10 @@ function NotesField({ value, onChange, max, error, disabled }: {
         }}
       />
       <div className="notes-meta">
-        {cut ? <span className="field-hint">Notes are limited to {max} characters; the rest was cut.</span> : <span />}
-        <span id={`${id}-count`} className={`notes-counter notes-${counter.level}`} aria-live="polite">{counter.text}</span>
+        <span className="field-hint" role="status">
+          {cut ? `Notes are limited to ${max} characters; the rest was cut.` : counter.level === 'full' ? `Limit of ${max} characters reached.` : ''}
+        </span>
+        <span id={`${id}-count`} className={`notes-counter notes-${counter.level}`}>{counter.text}</span>
       </div>
       {error && <p className="form-error" role="alert"><AlertCircle size={14} /> {error}</p>}
     </div>
@@ -185,7 +216,7 @@ export function StatusDialog({
       if (e instanceof ApiError && e.fields) {
         const { [option.dateField ?? '']: dateError, notes: notesError, ...rest } = e.fields;
         setErrors({ ...(dateError ? { date: dateError } : {}), ...(notesError ? { notes: notesError } : {}) });
-        if (Object.keys(rest).length) setFailure({ message: Object.values(rest)[0]! });
+        if (Object.keys(rest).length) setFailure({ message: Object.values(rest)[0]!, requestId: e.requestId });
       } else if (e instanceof ApiError && e.reason === 'status_change_pending') {
         setFailure({ message: 'A status change for this job is still being saved. Wait for it to finish, then try again.', pending: true });
         // Show the other change once it's done.

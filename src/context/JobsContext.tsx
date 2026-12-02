@@ -274,7 +274,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       .map((a) => a.job)
       .filter((j) => j.applicationStatus === 'INTERVIEWING' && j.interviewDate && j.interviewDate >= today)
       .sort((a, b) => a.interviewDate!.localeCompare(b.interviewDate!));
-    return { counts, total: list.length, upcomingInterviews };
+    return { counts, total: list.length, upcomingInterviews: upcomingInterviews.slice(0, 10), upcomingCount: upcomingInterviews.length };
   }, []);
 
   const changeStatus = useCallback(
@@ -284,7 +284,9 @@ export function JobsProvider({ children }: { children: ReactNode }) {
         const current = mockLists.current.localApplied.find((a) => a.job.id === jobId);
         if (!current) throw new api.ApiError(404, 'Job not found');
         const { status, notes: _notes, ...dates } = change;
-        entry = { ...current, job: { ...current.job, applicationStatus: status, ...dates } };
+        // Like the backend: moving into a status sets its date or clears it; other statuses' dates stay as history.
+        const cleared = status === current.job.applicationStatus ? {} : { interviewDate: null, offerDate: null, rejectionDate: null, startDate: null };
+        entry = { ...current, job: { ...current.job, applicationStatus: status, ...cleared, ...dates } };
         setLocalApplied((list) => list.map((a) => (a.job.id === jobId ? entry : a)));
       } else {
         entry = await api.changeApplicationStatus(jobId, change, idempotencyKey);
