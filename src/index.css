@@ -521,3 +521,58 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); widt
   .pagination-page { min-width: 34px; height: 34px; }
   .pagination-arrow { width: 38px; height: 38px; }
 }
+/* ---------- Job applications: filters, status, dialogs ---------- */
+.applied-filters { display: flex; flex-direction: column; gap: 14px; margin-bottom: 16px; }
+.applied-filter-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.range-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.range-summary { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.quick-ranges { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.chip:hover { border-color: var(--primary); color: var(--primary); }
+.results-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; }
+.sort-btn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.sort-btn:hover { color: var(--text); }
+
+.status-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.status-actions { display: flex; align-items: center; gap: 6px; }
+.status-change-btn { height: 30px; padding: 0 10px; font-size: 13px; }
+.status-actions .btn-icon { height: 30px; width: 30px; }
+.pending-note { color: var(--info); }
+.status-badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.status-badge-date { font-weight: 500; }
+.status-info { background: var(--info-soft); color: var(--info); }
+.status-progress { background: var(--primary-soft); color: var(--primary); }
+.status-good { background: var(--green-soft); color: var(--green); }
+.status-bad { background: var(--red-soft); color: var(--red); }
+.status-neutral { background: var(--surface-2); color: var(--text-muted); }
+
+.modal-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; background: rgb(0 0 0 / 0.45); overflow-y: auto; }
+.modal { width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 4px; }
+.modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.modal-header h2 { font-size: 17px; }
+.modal-sub { margin-bottom: 8px; }
+.modal-body { display: flex; flex-direction: column; gap: 14px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.modal textarea { width: 100%; resize: vertical; font: inherit; }
+.notes-meta { display: flex; justify-content: space-between; gap: 8px; }
+.notes-counter { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.notes-near { color: var(--yellow); font-weight: 600; }
+.notes-full { color: var(--red); font-weight: 600; }
+
+.history { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.history-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; gap: 4px; }
+.history-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.history-notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.history-edit { display: flex; flex-direction: column; gap: 8px; }
+
+/* ---------- Dashboard: application statuses ---------- */
+.status-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.status-count { display: flex; flex-direction: column; gap: 4px; }
+.status-count strong { font-size: 24px; }
+.upcoming { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.upcoming li { display: flex; justify-content: space-between; gap: 12px; }
+@media (max-width: 1100px) { .applied-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .applied-filter-grid { grid-template-columns: 1fr; } }
+.card-title { font-size: 15px; margin-bottom: 12px; }
+.status-count { color: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.status-count:hover { border-color: var(--primary); }

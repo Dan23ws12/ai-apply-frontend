@@ -11,11 +11,16 @@ import type {
   PastJobsSort,
   SearchRun,
   SearchWebsite,
+  AppliedListQuery,
+  AppliedSummary,
+  StatusChangeRequest,
+  StatusHistoryItem,
+  StatusOptions,
   User,
   UserProfile,
   UserSettings,
 } from '../types';
-import { MOCK_JOBS, MOCK_JOB_SITES, mockDocumentsFor } from './mockData';
+import { MOCK_JOBS, MOCK_JOB_SITES, MOCK_STATUS_OPTIONS, mockDocumentsFor } from './mockData';
 import { JOBS_PAGE_SIZE, pageOf, type Paged } from '../utils/pagination';
 
 /**
@@ -37,7 +42,16 @@ export class ApiError extends Error {
    * the request can be tried again. The message already says how long to wait.
    * @param reason The API's `details.reason`, when it gives one (e.g. "documents_in_progress").
    */
-  constructor(public status: number, message: string, public retryAfterSeconds?: number, public reason?: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public retryAfterSeconds?: number,
+    public reason?: string,
+    /** Per-field messages of a 400 (e.g. { rejectionDate: "Must be …" }). */
+    public fields?: Record<string, string>,
+    /** The backend's request id, to quote when reporting a failure. */
+    public requestId?: string,
+  ) {
     super(message);
   }
 }
@@ -56,8 +70,18 @@ function errorMessage(body: { error?: string; message?: string; details?: unknow
   if (body.details && typeof body.details === 'object' && !Array.isArray(body.details)) {
     const first = Object.values(body.details as Record<string, unknown>).filter(Array.isArray).flat().find((m) => typeof m === 'string');
     if (first) return first as string;
+    // Some routes send one message per field: { field: "message" }.
+    const fields = fieldMessages(body.details, status);
+    if (fields) return Object.values(fields)[0]!;
   }
   return base;
+}
+
+/** { field: "message" } details of a 400, or undefined. */
+function fieldMessages(details: unknown, status: number): Record<string, string> | undefined {
+  if (status !== 400 || !details || typeof details !== 'object' || Array.isArray(details)) return undefined;
+  const entries = Object.entries(details as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string');
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 async function send(path: string, init: RequestInit = {}): Promise<Response> {
@@ -79,9 +103,12 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     const retryAfter = Number(res.headers.get('retry-after'));
-    const reason = (body as { details?: { reason?: unknown } })?.details?.reason;
+    const details = (body as { details?: unknown })?.details;
+    const reason = (details as { reason?: unknown } | undefined)?.reason;
+    const requestId = (body as { requestId?: unknown })?.requestId;
     throw new ApiError(res.status, errorMessage(body, res.status), retryAfter > 0 ? retryAfter : undefined,
-      typeof reason === 'string' ? reason : undefined);
+      typeof reason === 'string' ? reason : undefined, fieldMessages(details, res.status),
+      typeof requestId === 'string' ? requestId : undefined);
   }
   return res;
 }
@@ -383,7 +410,7 @@ function fromJobView(v: JobView): Job {
     fraudRating: v.fraudRating,
     matchRating: v.matchRating,
     applicationStatus: v.applicationStatus,
-    appliedAt: v.applicationStatus === 'APPLIED' ? v.applicationDate : null,
+    appliedAt: APPLIED_STATUS_VALUES.includes(v.applicationStatus) ? v.applicationDate : null,
     ratingBlockedUntil: v.ratingBlockedUntil ?? null,
     ratingInProgress: v.ratingInProgress ?? false,
     dismissedAt: v.dismissedAt ?? null,
@@ -416,12 +443,69 @@ export const getSavedJobs = (page: number, pageSize = JOBS_PAGE_SIZE) =>
 export const getSavedJobIds = () => request<string[]>('/api/jobs/saved/ids');
 export const saveJob = (id: string) => request<Job>(`/api/jobs/${id}/saved`, json('PUT'));
 export const unsaveJob = (id: string) => request<void>(`/api/jobs/${id}/saved`, json('DELETE'));
-/** One page (jobs) of the jobs you applied to, newest first, with fresh document links. */
-export const getAppliedJobs = (page: number, pageSize = JOBS_PAGE_SIZE) =>
-  request<Paged<AppliedJob>>(`/api/jobs/applied?${pageParams(page, pageSize)}`);
+/**
+ * One page (jobs) of the jobs you applied to, with fresh document links, filtered and sorted on
+ * the server (default: newest applied first). Dates are your own days (time zone header).
+ */
+export const getAppliedJobs = (page: number, pageSize = JOBS_PAGE_SIZE, query: AppliedListQuery = {}) => {
+  const qs = new URLSearchParams(pageParams(page, pageSize));
+  for (const [k, v] of Object.entries(query)) {
+    const value = Array.isArray(v) ? v.join(',') : v;
+    if (value) qs.set(k, value);
+  }
+  return request<Paged<AppliedJob>>(`/api/jobs/applied?${qs}`, { headers: timeZoneHeader() });
+};
+
+/** Counts per status and the next interviews, for the dashboard. */
+export const getAppliedSummary = () => request<AppliedSummary>('/api/jobs/applied/summary', { headers: timeZoneHeader() });
 /** Ids of every job you applied to. */
 export const getAppliedJobIds = () => request<string[]>('/api/jobs/applied/ids');
 export const markApplied = (id: string) => request<AppliedJob>(`/api/jobs/${id}/applied`, json('POST', {}));
+
+// ---------- Status after applying ----------
+
+/** The backend's statuses of a job you applied to. */
+const APPLIED_STATUS_VALUES: string[] = ['APPLIED', 'INTERVIEWING', 'OFFER', 'REJECTED', 'WITHDRAWN', 'ATTAINED'];
+
+/** The user's time zone, so the backend's "today" is the user's today. */
+function timeZoneHeader(): Record<string, string> {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz ? { 'x-time-zone': tz } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Statuses, their date rules and the notes limit. Mock mode: the same rules as the backend's defaults. */
+export async function getStatusOptions(): Promise<StatusOptions> {
+  if (USE_MOCKS) {
+    await delay(100);
+    return MOCK_STATUS_OPTIONS;
+  }
+  return request<StatusOptions>('/api/jobs/status-options');
+}
+
+/**
+ * Changes the status of a job you applied to and returns its updated row. The idempotency key
+ * makes a retry of the same change (e.g. after a timeout) apply once. Real mode only; mock mode
+ * changes the browser's list in JobsContext.
+ */
+export const changeApplicationStatus = (id: string, change: StatusChangeRequest, idempotencyKey: string) =>
+  request<AppliedJob>(`/api/jobs/${id}/status`, {
+    ...json('PATCH', change),
+    headers: { ...timeZoneHeader(), 'idempotency-key': idempotencyKey },
+  });
+
+export async function getStatusHistory(id: string): Promise<StatusHistoryItem[]> {
+  if (USE_MOCKS) return [];
+  return (await request<{ items: StatusHistoryItem[] }>(`/api/jobs/${id}/history`)).items;
+}
+
+/** Edits the notes of one history entry and returns the updated history. */
+export async function editStatusNotes(id: string, eventId: string, notes: string): Promise<StatusHistoryItem[]> {
+  return (await request<{ items: StatusHistoryItem[] }>(`/api/jobs/${id}/history/${eventId}`, json('PATCH', { notes }))).items;
+}
 
 // ---------- Past jobs ----------
 
