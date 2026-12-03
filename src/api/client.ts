@@ -6,7 +6,12 @@ import type {
   DocumentKind,
   FormattingChoices,
   FormattingReview,
+  PlacementException,
+  PlacementOptions,
+  PlacementOverview,
+  PlacementRule,
   PositionType,
+  SkillCategory,
   SkillsLists,
   GeneratedDocument,
   Job,
@@ -907,6 +912,67 @@ export async function addSkills(positionType: PositionType | null, items: string
     return [...list];
   }
   return (await request<{ items: string[] }>('/api/skills', json('POST', { positionType, items }))).items;
+}
+
+// ---------- Skill placement rules ----------
+
+const EMPTY_OPTIONS: PlacementOptions = { sections: [], names: [], entries: [] };
+const MOCK_CATEGORIES: SkillCategory[] = [
+  { id: 'ai_tools', label: 'AI tools', skills: ['Claude', 'ChatGPT', 'GitHub Copilot', 'Cursor', 'Gemini'] },
+  { id: 'cloud', label: 'Cloud', skills: ['AWS', 'Azure', 'GCP', 'Firebase'] },
+  { id: 'devops_cicd', label: 'DevOps and CI/CD', skills: ['Docker', 'Kubernetes', 'Jenkins', 'GitHub Actions', 'Terraform'] },
+  { id: 'web_frontend', label: 'Web front end', skills: ['HTML', 'CSS', 'JavaScript', 'TypeScript', 'React'] },
+  { id: 'bi_reporting', label: 'BI and reporting', skills: ['Power BI', 'Tableau', 'Looker', 'Excel'] },
+];
+// Mock mode: every uploaded resume offers the same sample entries; saving checks nothing.
+const MOCK_PLACES: PlacementOptions = {
+  sections: [{ value: 'work', label: 'All work experience' }, { value: 'projects', label: 'All projects' }],
+  names: [{ value: 'northwind traders', label: 'Every entry with "Northwind Traders"' }],
+  entries: [
+    { value: 'work:software developer | northwind traders', label: 'Software Developer | Northwind Traders', kind: 'work', section: 'WORK EXPERIENCE' },
+    { value: 'work:data analyst | northwind traders', label: 'Data Analyst | Northwind Traders', kind: 'work', section: 'WORK EXPERIENCE' },
+    { value: 'work:support analyst | contoso', label: 'Support Analyst | Contoso', kind: 'work', section: 'WORK EXPERIENCE' },
+    { value: 'projects:budget tracker app', label: 'Budget Tracker App', kind: 'projects', section: 'PROJECTS' },
+  ],
+};
+const mockPlacement: PlacementOverview['rules'] = {
+  general: [], by_position_type: { software_developer: [], data_analyst: [], business_analyst: [], non_it: [] },
+};
+
+export async function getPlacement(): Promise<PlacementOverview> {
+  if (USE_MOCKS) {
+    const uploaded = (Object.keys(MOCK_LABELS) as PositionType[]).filter((t) => mockBaseResumes[t]?.uploaded);
+    return {
+      rules: structuredClone(mockPlacement),
+      options: {
+        general: uploaded.length ? MOCK_PLACES : { ...EMPTY_OPTIONS, sections: MOCK_PLACES.sections },
+        by_position_type: Object.fromEntries(uploaded.map((t) => [t, MOCK_PLACES])),
+      },
+      categories: MOCK_CATEGORIES,
+      limits: { rules: 7, skills_per_rule: 20, targets_per_rule: 10 },
+    };
+  }
+  return request('/api/placement-rules');
+}
+
+/**
+ * Saves one list (positionType null = general rules). Throws ApiError 422 with details.problems when
+ * rules conflict or repeat, or 409 (code CONFIRM_EXCEPTIONS, details.exceptions) until confirmed.
+ */
+export async function savePlacement(
+  positionType: PositionType | null, rules: PlacementRule[], confirmExceptions = false,
+): Promise<{ rules: PlacementRule[]; exceptions: PlacementException[]; notes: string[] }> {
+  const clean = rules.map(({ id, kind, skills, categories, targets }) => ({
+    ...(id ? { id } : {}), kind, skills, categories, targets: targets.map(({ type, value }) => ({ type, value })),
+  }));
+  if (USE_MOCKS) {
+    await delay();
+    const saved = clean.map((r) => ({ ...r, id: r.id ?? Math.random().toString(16).slice(2, 10) }));
+    if (positionType) mockPlacement.by_position_type[positionType] = saved;
+    else mockPlacement.general = saved;
+    return { rules: saved, exceptions: [], notes: [] };
+  }
+  return request('/api/placement-rules', json('PUT', { positionType, rules: clean, confirmExceptions }));
 }
 
 /** Removes one item from one list. Returns that list. */

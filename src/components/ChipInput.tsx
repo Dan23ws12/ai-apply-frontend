@@ -20,7 +20,7 @@ export function splitItems(text: string): string[] {
  * - Each change is saved on its own (onAdd / onRemove), never as a whole-list replace.
  */
 export function ChipInput({
-  label, items, onAdd, onRemove, placeholder, hint,
+  label, items, onAdd, onRemove, placeholder, hint, max = MAX_CHIPS,
 }: {
   label: string;
   items: string[];
@@ -28,6 +28,8 @@ export function ChipInput({
   onRemove: (item: string) => Promise<void>;
   placeholder?: string;
   hint?: string;
+  /** Most items the list can hold. */
+  max?: number;
 }) {
   const [text, setText] = useState('');
   const [armed, setArmed] = useState(false); // the last chip is highlighted for removal
@@ -62,8 +64,8 @@ export function ChipInput({
       setText('');
       return;
     }
-    if (items.length + fresh.length > MAX_CHIPS) {
-      setError(`A list can have at most ${MAX_CHIPS} items.`);
+    if (items.length + fresh.length > max) {
+      setError(`A list can have at most ${max} items.`);
       return;
     }
     busyRef.current = true;
@@ -179,7 +181,7 @@ export function ChipInput({
       </div>
       <div className="chip-footer">
         {hint && <span id={`${inputId}-hint`} className="field-hint">{hint}</span>}
-        <span className="field-hint">{items.length} / {MAX_CHIPS}</span>
+        <span className="field-hint">{items.length} / {max}</span>
         {items.length > 0 && (
           <button type="button" className="link-btn btn-danger-text" onClick={() => void clearAll()} disabled={busy}>Clear all</button>
         )}

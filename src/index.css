@@ -664,3 +664,55 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); widt
 .card-title { font-size: 15px; margin-bottom: 12px; }
 .status-count { color: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
 .status-count:hover { border-color: var(--primary); }
+
+/* ---------- Base Resumes page: position type picker and skill placement rules ---------- */
+.position-panel { gap: 20px; }
+.type-picker { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.type-tab {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 0; border-radius: calc(var(--radius) - 2px);
+  background: none; color: var(--text-muted); font: inherit; font-size: 14px; cursor: pointer;
+}
+.type-tab:hover { color: var(--text); }
+.type-tab.is-selected { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
+.type-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.type-marker { width: 8px; height: 8px; border-radius: 999px; flex: none; }
+.type-marker.is-ok { background: var(--green); }
+.type-marker.is-warn { background: var(--yellow); }
+.type-marker.is-empty { background: transparent; border: 1.5px solid var(--text-muted); }
+.unsaved-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--primary); }
+.position-body { display: flex; flex-direction: column; gap: 20px; }
+.position-block { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+.position-body > .position-block:first-child { padding-top: 0; border-top: 0; }
+.subsection-title { font-size: 15px; font-weight: 600; margin: 0; }
+
+.placement { display: flex; flex-direction: column; gap: 12px; }
+.placement-empty { font-style: italic; }
+.placement-rules { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.placement-rule { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.placement-rule.is-bad { border-color: var(--red); }
+.placement-rule.needs-review { border-color: var(--yellow); }
+.placement-rule-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.placement-rule-head select { width: auto; max-width: 100%; }
+.placement-categories { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+.placement-categories legend { width: 100%; margin-bottom: 6px; padding: 0; }
+.toggle-chip {
+  padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-muted);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.toggle-chip.is-on { border-color: var(--primary); background: var(--primary-soft); color: var(--text); }
+.toggle-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.placement-where { display: flex; flex-direction: column; gap: 6px; }
+.placement-where select { max-width: 100%; }
+.placement-targets { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.placement-targets li { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--primary-soft); font-size: 13px; }
+.placement-targets li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.placement-targets li.is-missing { background: var(--yellow-soft); color: var(--yellow); }
+.chip-x { width: 20px; height: 20px; border: 0; border-radius: 999px; background: none; color: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.chip-x:hover, .chip-x:focus-visible { background: var(--surface); outline: 0; }
+.placement-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.placement-actions .spacer, .placement-rule-head .spacer { flex: 1; }
+.placement-problems { margin: 0; padding-left: 18px; color: var(--red); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 640px) {
+  .type-picker { align-self: stretch; }
+  .type-tab { flex: 1 1 45%; justify-content: center; }
+}

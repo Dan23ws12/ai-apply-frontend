@@ -300,6 +300,51 @@ export interface SkillsLists {
   by_position_type: Record<PositionType, string[]>;
 }
 
+// ---------- Skill placement rules (docs/base-resume-uploads-plan.md §17a, §17b) ----------
+
+export type PlacementTargetType = 'section' | 'name' | 'entry';
+
+export interface PlacementTarget {
+  type: PlacementTargetType;
+  /** An option's value from PlacementOptions (never typed by the user). */
+  value: string;
+  /** Filled in by the server when reading rules. */
+  label?: string;
+  /** True when the place is no longer in the resume (the rule needs review). */
+  missing?: boolean;
+}
+
+export interface PlacementRule {
+  id?: string;
+  /** only: the skills may be added under these places and nowhere else. never: not under these places. */
+  kind: 'only' | 'never';
+  skills: string[];
+  categories: string[];
+  targets: PlacementTarget[];
+  needs_review?: boolean;
+}
+
+export interface PlacementOption { value: string; label: string; section?: string; kind?: string }
+
+/** The places a resume (or all resumes, for general rules) offers. */
+export interface PlacementOptions {
+  sections: PlacementOption[];
+  names: PlacementOption[];
+  entries: PlacementOption[];
+}
+
+export interface SkillCategory { id: string; label: string; skills: string[] }
+
+export interface PlacementOverview {
+  rules: { general: PlacementRule[]; by_position_type: Record<PositionType, PlacementRule[]> };
+  options: { general: PlacementOptions; by_position_type: Partial<Record<PositionType, PlacementOptions>> };
+  categories: SkillCategory[];
+  limits: { rules: number; skills_per_rule: number; targets_per_rule: number };
+}
+
+export interface PlacementProblem { message: string; rules?: string[]; skill?: string }
+export interface PlacementException { message: string; skill: string; winner: string; loser: string }
+
 /** Statuses of a job you applied to (the backend's APPLIED_STATUSES). */
 export type AppliedStatus = 'APPLIED' | 'INTERVIEWING' | 'OFFER' | 'REJECTED' | 'WITHDRAWN' | 'ATTAINED';
 export type StatusDateField = 'interviewDate' | 'offerDate' | 'rejectionDate' | 'startDate';
