@@ -8,6 +8,7 @@ React + TypeScript + Vite frontend for the AI Job Apply project. It talks to `..
 npm install
 npm run dev        # http://localhost:5173
 npm run build      # type-check + production build into dist/
+npm test           # unit tests (Vitest)
 ```
 
 Copy `.env.example` to `.env` to configure:
@@ -18,6 +19,8 @@ Copy `.env.example` to `.env` to configure:
 | `VITE_API_URL` | `http://localhost:4000` | Backend URL. |
 
 In mock mode any email and password logs you in, and saved/applied jobs are kept in `localStorage`. With the backend, they're stored on the server.
+
+Job lists (Job Search, Past Jobs, Saved Jobs and the applied jobs table) show 10 jobs per page with a pager underneath. The page is kept in the URL (`?page=2`).
 
 ## Pages
 

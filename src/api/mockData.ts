@@ -1,4 +1,4 @@
-import type { ApplicationDocuments, Job, JobSitesInfo } from '../types';
+import type { ApplicationDocuments, Job, JobSitesInfo, StatusOptions } from '../types';
 
 /** Mock mode only: stands in for GET /api/job-sites (the real list lives in the backend). */
 export const MOCK_JOB_SITES: JobSitesInfo = {
@@ -37,6 +37,19 @@ Benefits
 • Health and dental coverage from day one
 • Learning budget and mentorship program
 • Flexible hours`;
+
+/** Mock mode only: the same statuses and rules the backend's GET /api/jobs/status-options sends. */
+export const MOCK_STATUS_OPTIONS: StatusOptions = {
+  notesMaxLength: 1000,
+  statuses: [
+    { value: 'APPLIED', label: 'Applied', dateField: null, dateRequired: false, dateRule: null, dateLabel: null, dateHint: null },
+    { value: 'INTERVIEWING', label: 'Interviewing', dateField: 'interviewDate', dateRequired: true, dateRule: 'future', dateLabel: 'Interview date', dateHint: 'An approximate date is fine. It must be after today.' },
+    { value: 'OFFER', label: 'Offer', dateField: 'offerDate', dateRequired: false, dateRule: 'appliedToToday', dateLabel: 'Offer date (optional)', dateHint: 'After the day you applied, and not later than today.' },
+    { value: 'REJECTED', label: 'Rejected', dateField: 'rejectionDate', dateRequired: true, dateRule: 'appliedToToday', dateLabel: 'Rejection date', dateHint: 'After the day you applied, and not later than today.' },
+    { value: 'WITHDRAWN', label: 'Withdrawn', dateField: null, dateRequired: false, dateRule: null, dateLabel: null, dateHint: null },
+    { value: 'ATTAINED', label: 'Got the job', dateField: 'startDate', dateRequired: false, dateRule: 'afterApplied', dateLabel: 'Start date (optional)', dateHint: 'After the day you applied. It can be in the future.' },
+  ],
+};
 
 export const MOCK_JOBS: Job[] = [
   {

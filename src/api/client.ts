@@ -17,11 +17,17 @@ import type {
   PastJobsSort,
   SearchRun,
   SearchWebsite,
+  AppliedListQuery,
+  AppliedSummary,
+  StatusChangeRequest,
+  StatusHistoryItem,
+  StatusOptions,
   User,
   UserProfile,
   UserSettings,
 } from '../types';
-import { MOCK_JOBS, MOCK_JOB_SITES, mockDocumentsFor } from './mockData';
+import { MOCK_JOBS, MOCK_JOB_SITES, MOCK_STATUS_OPTIONS, mockDocumentsFor } from './mockData';
+import { JOBS_PAGE_SIZE, pageOf, type Paged } from '../utils/pagination';
 
 /**
  * API layer. Every page talks to the backend only through this file.
@@ -49,6 +55,11 @@ export class ApiError extends Error {
     message: string,
     public retryAfterSeconds?: number,
     public reason?: string,
+    /** Per-field messages of a 400 (e.g. { rejectionDate: "Must be …" }). */
+    public fields?: Record<string, string>,
+    /** The backend's request id, to quote when reporting a failure. */
+    public requestId?: string,
+    /** The API's whole `details` object (e.g. { code: "FORMATTING_ISSUES", positionType } or { report }). */
     public details?: Record<string, unknown>,
   ) {
     super(message);
@@ -75,8 +86,18 @@ function errorMessage(body: { error?: string; message?: string; details?: unknow
   if (body.details && typeof body.details === 'object' && !Array.isArray(body.details)) {
     const first = Object.values(body.details as Record<string, unknown>).filter(Array.isArray).flat().find((m) => typeof m === 'string');
     if (first) return first as string;
+    // Some routes send one message per field: { field: "message" }.
+    const fields = fieldMessages(body.details, status);
+    if (fields) return Object.values(fields)[0]!;
   }
   return base;
+}
+
+/** { field: "message" } details of a 400, or undefined. */
+function fieldMessages(details: unknown, status: number): Record<string, string> | undefined {
+  if (status !== 400 || !details || typeof details !== 'object' || Array.isArray(details)) return undefined;
+  const entries = Object.entries(details as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string');
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 async function send(path: string, init: RequestInit = {}): Promise<Response> {
@@ -101,8 +122,10 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
     const details = (body as { details?: unknown })?.details;
     const detailsObj = details && typeof details === 'object' && !Array.isArray(details) ? (details as Record<string, unknown>) : undefined;
     const reason = detailsObj?.reason;
+    const requestId = (body as { requestId?: unknown })?.requestId;
     throw new ApiError(res.status, errorMessage(body, res.status), retryAfter > 0 ? retryAfter : undefined,
-      typeof reason === 'string' ? reason : undefined, detailsObj);
+      typeof reason === 'string' ? reason : undefined, fieldMessages(details, res.status),
+      typeof requestId === 'string' ? requestId : undefined, detailsObj);
   }
   return res;
 }
@@ -406,7 +429,7 @@ function fromJobView(v: JobView): Job {
     fraudRating: v.fraudRating,
     matchRating: v.matchRating,
     applicationStatus: v.applicationStatus,
-    appliedAt: v.applicationStatus === 'APPLIED' ? v.applicationDate : null,
+    appliedAt: APPLIED_STATUS_VALUES.includes(v.applicationStatus) ? v.applicationDate : null,
     ratingBlockedUntil: v.ratingBlockedUntil ?? null,
     ratingInProgress: v.ratingInProgress ?? false,
     dismissedAt: v.dismissedAt ?? null,
@@ -433,11 +456,77 @@ export async function getJob(id: string): Promise<Job | null> {
 // ---------- Saved / applied ----------
 // In mock mode these lists live in the browser (see JobsContext); these calls are real-mode only.
 
-export const getSavedJobs = () => request<Job[]>('/api/jobs/saved');
+const pageParams = (page: number, pageSize: number) => `page=${page}&pageSize=${pageSize}`;
+/** One page (jobs) of your saved jobs, newest first. A page past the end returns the last page. */
+export const getSavedJobs = (page: number, pageSize = JOBS_PAGE_SIZE) =>
+  request<Paged<Job>>(`/api/jobs/saved?${pageParams(page, pageSize)}`);
+/** Ids of every saved job (for the Saved state of the Save buttons). */
+export const getSavedJobIds = () => request<string[]>('/api/jobs/saved/ids');
 export const saveJob = (id: string) => request<Job>(`/api/jobs/${id}/saved`, json('PUT'));
 export const unsaveJob = (id: string) => request<void>(`/api/jobs/${id}/saved`, json('DELETE'));
-export const getAppliedJobs = () => request<AppliedJob[]>('/api/jobs/applied');
+/**
+ * One page (jobs) of the jobs you applied to, with fresh document links, filtered and sorted on
+ * the server (default: newest applied first). Dates are your own days (time zone header).
+ */
+export const getAppliedJobs = (page: number, pageSize = JOBS_PAGE_SIZE, query: AppliedListQuery = {}) => {
+  const qs = new URLSearchParams(pageParams(page, pageSize));
+  for (const [k, v] of Object.entries(query)) {
+    const value = Array.isArray(v) ? v.join(',') : v;
+    if (value) qs.set(k, value);
+  }
+  return request<Paged<AppliedJob>>(`/api/jobs/applied?${qs}`, { headers: timeZoneHeader() });
+};
+
+/** Counts per status and the next interviews, for the dashboard. */
+export const getAppliedSummary = () => request<AppliedSummary>('/api/jobs/applied/summary', { headers: timeZoneHeader() });
+/** Ids of every job you applied to. */
+export const getAppliedJobIds = () => request<string[]>('/api/jobs/applied/ids');
 export const markApplied = (id: string) => request<AppliedJob>(`/api/jobs/${id}/applied`, json('POST', {}));
+
+// ---------- Status after applying ----------
+
+/** The backend's statuses of a job you applied to. */
+const APPLIED_STATUS_VALUES: string[] = ['APPLIED', 'INTERVIEWING', 'OFFER', 'REJECTED', 'WITHDRAWN', 'ATTAINED'];
+
+/** The user's time zone, so the backend's "today" is the user's today. */
+function timeZoneHeader(): Record<string, string> {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz ? { 'x-time-zone': tz } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Statuses, their date rules and the notes limit. Mock mode: the same rules as the backend's defaults. */
+export async function getStatusOptions(): Promise<StatusOptions> {
+  if (USE_MOCKS) {
+    await delay(100);
+    return MOCK_STATUS_OPTIONS;
+  }
+  return request<StatusOptions>('/api/jobs/status-options');
+}
+
+/**
+ * Changes the status of a job you applied to and returns its updated row. The idempotency key
+ * makes a retry of the same change (e.g. after a timeout) apply once. Real mode only; mock mode
+ * changes the browser's list in JobsContext.
+ */
+export const changeApplicationStatus = (id: string, change: StatusChangeRequest, idempotencyKey: string) =>
+  request<AppliedJob>(`/api/jobs/${id}/status`, {
+    ...json('PATCH', change),
+    headers: { ...timeZoneHeader(), 'idempotency-key': idempotencyKey },
+  });
+
+export async function getStatusHistory(id: string): Promise<StatusHistoryItem[]> {
+  if (USE_MOCKS) return [];
+  return (await request<{ items: StatusHistoryItem[] }>(`/api/jobs/${id}/history`)).items;
+}
+
+/** Edits the notes of one history entry and returns the updated history. */
+export async function editStatusNotes(id: string, eventId: string, notes: string): Promise<StatusHistoryItem[]> {
+  return (await request<{ items: StatusHistoryItem[] }>(`/api/jobs/${id}/history/${eventId}`, json('PATCH', { notes }))).items;
+}
 
 // ---------- Past jobs ----------
 
@@ -495,12 +584,16 @@ export function comparePastJobs(sort: PastJobsSort) {
 export async function getPastJobs(
   filters: PastJobsFilters,
   sort: PastJobsSort,
-  offset: number,
+  page: number,
   pageSize: number,
   mock: { maxFraud: number; exclude: (id: string) => boolean },
+  /** Hidden jobs to list anyway (hidden since the page was opened; they stay until a reload). */
+  keep: string[] = [],
 ): Promise<PastJobsResponse> {
   if (!USE_MOCKS) {
-    return request<PastJobsResponse>(`/api/jobs/past?${pastJobsParams(filters, sort, { offset: String(offset), pageSize: String(pageSize) })}`);
+    const extra: Record<string, string> = { page: String(page), pageSize: String(pageSize) };
+    if (keep.length) extra.keep = keep.join(',');
+    return request<PastJobsResponse>(`/api/jobs/past?${pastJobsParams(filters, sort, extra)}`);
   }
   await delay(300);
   const since = new Date();
@@ -511,7 +604,7 @@ export async function getPastJobs(
   const postedAfter = days === null ? null : Date.now() - days * 86_400_000;
   const dismissed = new Set(mockDismissed());
   const all = MOCK_JOBS.map((j) => ({ ...j, foundAt: j.foundAt ?? j.postedAt, dismissedAt: dismissed.has(j.id) ? j.postedAt : null }))
-    .filter((j) => !mock.exclude(j.id) && (filters.includeHidden || !dismissed.has(j.id)))
+    .filter((j) => !mock.exclude(j.id) && (filters.includeHidden || !dismissed.has(j.id) || keep.includes(j.id)))
     .filter((j) => new Date(j.foundAt).getTime() >= since.getTime())
     .filter((j) => j.fraudRating === null || j.fraudRating < mock.maxFraud)
     .filter((j) => words.every((w) => `${j.positionName} ${j.companyName} ${j.description}`.toLowerCase().includes(w)))
@@ -523,10 +616,7 @@ export async function getPastJobs(
     .filter((j) => !filters.unratedOnly || j.matchRating === null)
     .sort(comparePastJobs(sort));
   return {
-    items: all.slice(offset, offset + pageSize),
-    total: all.length,
-    page: Math.floor(offset / pageSize) + 1,
-    pageSize,
+    ...pageOf(all, page, pageSize),
     since: since.toISOString(),
     windowMonths: PAST_JOBS_WINDOW_MONTHS,
     maxFraudRating: mock.maxFraud,

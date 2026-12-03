@@ -147,7 +147,7 @@ export function ChipInput({
       <div className={`chip-input${busy ? ' is-busy' : ''}`} onClick={(e) => (e.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus()}>
         <ul className="chip-list" aria-label={label}>
           {items.map((item, i) => (
-            <li key={item} className={`chip${armed && i === items.length - 1 ? ' is-armed' : ''}`}>
+            <li key={item} className={`skill-chip${armed && i === items.length - 1 ? ' is-armed' : ''}`}>
               <span>{item}</span>
               <button type="button" className="chip-remove" aria-label={`Remove ${item}`} disabled={busy} onClick={() => void remove(item)}>
                 <X size={13} />

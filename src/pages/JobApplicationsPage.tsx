@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, Download, ExternalLink, FileCheck2, FileText, Loader2, RotateCcw, Send, Sparkles, Upload, X,
+  AlertCircle, CheckCircle2, Download, ExternalLink, FileCheck2, Loader2, RotateCcw, Send, Sparkles, Upload, X,
 } from 'lucide-react';
 import { ApiError, UPLOAD_ACCEPT, USE_MOCKS, generateDocuments, getDocuments, removeUploadedDocument, uploadDocument } from '../api/client';
-import { DocumentLink, downloadDocument } from '../components/DocumentLink';
+import { downloadDocument } from '../components/DocumentLink';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
 import { useJobSites } from '../context/JobSitesContext';
 import { useJobs } from '../context/JobsContext';
@@ -12,8 +12,8 @@ import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job, Positi
 import { useBaseResumes } from '../context/BaseResumesContext';
 import { GenerationPrompt, type GenerateOpts, type GenerationPromptState } from '../components/GenerationPrompt';
 import { MissingResumeTag } from '../components/JobCard';
-import { formatDate } from '../utils/format';
 import { useJob } from './JobDetailPage';
+import { AppliedJobsTable } from '../components/AppliedJobsTable';
 
 /**
  * Job applications page.
@@ -83,82 +83,6 @@ export function JobApplicationsPage() {
         <ApplicationWorkspace key={routeJob.id} job={routeJob} />
       )}
     </div>
-  );
-}
-
-function AppliedJobsTable() {
-  const { appliedJobs, refreshApplied } = useJobs();
-  const { siteLabel } = useJobSites();
-  const [error, setError] = useState<string | null>(null);
-
-  // Document links from the backend expire after a while, so reload the list when the table is shown.
-  useEffect(() => {
-    refreshApplied().catch((err) => setError(err instanceof Error ? err.message : 'Could not load applied jobs'));
-  }, [refreshApplied]);
-
-  const errorBanner = error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>;
-
-  if (appliedJobs.length === 0) {
-    return (
-      <>
-        {errorBanner}
-        <div className="empty-state">
-          <FileCheck2 size={36} />
-          <h2>No applications yet</h2>
-          <p>Jobs you apply to will appear here with the resume and cover letter you used.</p>
-          <Link to="/" className="btn btn-secondary">Search jobs</Link>
-        </div>
-      </>
-    );
-  }
-
-  return (
-    <>
-      {errorBanner}
-      <div className="card table-wrap">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Company</th>
-              <th>Position</th>
-              <th>Location</th>
-              <th>Website</th>
-              <th>Applied on</th>
-              <th>Fraud</th>
-              <th>Match</th>
-              <th>Resume</th>
-              <th>Cover letter</th>
-              <th>Job post</th>
-            </tr>
-          </thead>
-          <tbody>
-            {appliedJobs.map(({ job, appliedAt, documents }) => (
-              <tr key={job.id}>
-                <td>
-                  <div className="table-company">
-                    <CompanyLogo name={job.companyName} url={job.companyLogoUrl} size={28} />
-                    {job.companyName}
-                  </div>
-                </td>
-                <td><Link to={`/jobs/${job.id}`} className="link">{job.positionName}</Link></td>
-                <td>{job.location || '—'}</td>
-                <td>{siteLabel(job.website)}</td>
-                <td>{formatDate(appliedAt)}</td>
-                <td><RatingBadge kind="fraud" value={job.fraudRating} /></td>
-                <td><RatingBadge kind="match" value={job.matchRating} /></td>
-                <td>{documents.resume ? <DocumentLink doc={documents.resume}><FileText size={14} /> Resume</DocumentLink> : '—'}</td>
-                <td>{documents.coverLetter ? <DocumentLink doc={documents.coverLetter}><FileText size={14} /> Cover letter</DocumentLink> : '—'}</td>
-                <td>
-                  <a href={job.applyUrl} target="_blank" rel="noopener noreferrer" className="link">
-                    Open <ExternalLink size={12} />
-                  </a>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
   );
 }
 

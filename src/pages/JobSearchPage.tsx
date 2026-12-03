@@ -9,6 +9,8 @@ import { EMPTY_SEARCH, useJobs } from '../context/JobsContext';
 import type { JobSearchRequest } from '../types';
 import { postedAfterDate } from '../utils/format';
 import { clearSearchCache, readSearchCache, updateCachedResults, writeSearchCache } from '../utils/searchCache';
+import { Pagination, usePageParam } from '../components/Pagination';
+import { pageOf, rangeText } from '../utils/pagination';
 
 const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -18,6 +20,14 @@ export function JobSearchPage() {
   const { query, filters, allWebsites, results } = search;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A search returns at most jobsPerSearch (≤ 50) jobs, all already here, so they are paged in the
+  // browser. The page (jobs) is in the URL, so "Back" from a job returns to it.
+  const [page, setPage] = usePageParam();
+  const shown = results ? pageOf(results, page) : null;
+  // A page past the end (e.g. URL edited, or a refresh returned fewer jobs): show the last page.
+  useEffect(() => {
+    if (shown && shown.total > 0 && shown.page !== page) setPage(shown.page, { replace: true });
+  }, [shown?.page, shown?.total, page]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Results shown again (after a reload, or back from a job's page): ask the backend for their
   // current ratings and saved / applied status. The cached copy stays on screen meanwhile.
@@ -69,6 +79,8 @@ export function JobSearchPage() {
     };
     // A new search replaces the cached one; until it succeeds a reload shows an empty page.
     clearSearchCache();
+    // New results start at page (jobs) 1.
+    setPage(1, { replace: true });
     const submitted = { query, filters, allWebsites };
     setLoading(true);
     setError(null);
@@ -140,7 +152,7 @@ export function JobSearchPage() {
             <h2>Start a search</h2>
             <p>Enter the kind of job you want and pick your filters, then press Search.</p>
           </div>
-        ) : results.length === 0 ? (
+        ) : !shown || shown.total === 0 ? (
           <div className="empty-state">
             <SearchX size={36} />
             <h2>No jobs found</h2>
@@ -149,11 +161,11 @@ export function JobSearchPage() {
         ) : (
           <>
             <p className="result-count">
-              {results.length} job{results.length === 1 ? '' : 's'} found
+              {rangeText(shown.page, shown.pageSize, shown.total)} found
               {search.savedAt && <> · Results from {timeOfDay(search.savedAt)}</>}
             </p>
             <div className="job-list">
-              {results.map((job) => (
+              {shown.items.map((job) => (
                 <JobCard
                   key={job.id}
                   job={job}
@@ -161,6 +173,7 @@ export function JobSearchPage() {
                 />
               ))}
             </div>
+            <Pagination page={shown.page} totalPages={shown.totalPages} onPageChange={setPage} />
           </>
         )}
       </section>

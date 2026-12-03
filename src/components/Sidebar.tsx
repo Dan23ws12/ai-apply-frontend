@@ -22,7 +22,7 @@ const NAV = [
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { user, signOut } = useAuth();
-  const { savedJobs, appliedJobs } = useJobs();
+  const { savedCount, appliedCount } = useJobs();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -41,7 +41,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     };
   }, [menuOpen]);
 
-  const counts = { saved: savedJobs.length, applied: appliedJobs.length };
+  const counts = { saved: savedCount, applied: appliedCount };
 
   return (
     <aside className="sidebar">
