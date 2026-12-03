@@ -200,7 +200,7 @@ export function PlacementRulesEditor({
         )}
       >
         <p>Some rules disagree, and in each case the more specific rule wins:</p>
-        <ul className="placement-problems">
+        <ul className="placement-problems placement-exceptions">
           {(exceptions ?? []).map((x, i) => <li key={i}>{x.message}</li>)}
         </ul>
       </Dialog>

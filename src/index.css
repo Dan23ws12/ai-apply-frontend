@@ -712,6 +712,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); widt
 .placement-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .placement-actions .spacer, .placement-rule-head .spacer { flex: 1; }
 .placement-problems { margin: 0; padding-left: 18px; color: var(--red); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.placement-exceptions { color: var(--text); }
 @media (max-width: 640px) {
   .type-picker { align-self: stretch; }
   .type-tab { flex: 1 1 45%; justify-content: center; }
