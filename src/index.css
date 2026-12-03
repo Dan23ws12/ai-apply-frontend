@@ -579,5 +579,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); widt
 .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .tag-warn { background: var(--yellow-soft); color: var(--yellow); }
 .stack-sm { display: flex; flex-direction: column; gap: 12px; }
+.stack-sm .form-actions { flex-wrap: wrap; } /* the review's 5 buttons wrap on phones and in dialogs */
+.link-btn.btn-danger-text { color: var(--red); } /* "Clear all": .link-btn's colour would otherwise win */
 .format-row input[type='checkbox'] { width: 16px; height: 16px; }
 .format-control select { height: 34px; }

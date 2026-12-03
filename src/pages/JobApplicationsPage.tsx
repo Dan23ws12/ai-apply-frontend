@@ -10,7 +10,7 @@ import { useJobSites } from '../context/JobSitesContext';
 import { useJobs } from '../context/JobsContext';
 import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job, PositionType } from '../types';
 import { useBaseResumes } from '../context/BaseResumesContext';
-import { GenerationPrompt, type GenerationPromptState } from '../components/GenerationPrompt';
+import { GenerationPrompt, type GenerateOpts, type GenerationPromptState } from '../components/GenerationPrompt';
 import { MissingResumeTag } from '../components/JobCard';
 import { formatDate } from '../utils/format';
 import { useJob } from './JobDetailPage';
@@ -170,6 +170,8 @@ function ApplicationWorkspace({ job }: { job: Job }) {
   const [error, setError] = useState<string | null>(null);
   const { resumes, has: hasResume } = useBaseResumes();
   const [prompt, setPrompt] = useState<GenerationPromptState | null>(null);
+  // "Don't ask again for this job", as saved (the job object passed in isn't refreshed).
+  const [skipTypeWarning, setSkipTypeWarning] = useState(!!job.skipResumeTypeWarning);
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
   /** When this page's own "Create with AI" request started; null when it isn't waiting on one. */
@@ -225,11 +227,11 @@ function ApplicationWorkspace({ job }: { job: Job }) {
 
   const missing = docs !== null && (!docs.resume || !docs.coverLetter);
 
-  const generate = async (opts: { resumeCategory?: PositionType; acknowledgeFormatting?: boolean; skipTypeCheck?: boolean } = {}) => {
+  const generate = async (opts: GenerateOpts = {}) => {
     // The job looks like a position type the user has no base resume for: ask first (plan §8).
     const type = job.positionType;
-    if (!opts.skipTypeCheck && !opts.resumeCategory && type && resumes.length && !hasResume(type) && !job.skipResumeTypeWarning) {
-      setPrompt({ kind: 'missing_type', type });
+    if (!opts.skipTypeCheck && !opts.resumeCategory && type && resumes.length && !hasResume(type) && !skipTypeWarning) {
+      setPrompt({ kind: 'missing_type', type, opts });
       return;
     }
     setRequestedAt(Date.now());
@@ -242,7 +244,9 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         await load(); // already running (another tab or a search run): show its progress instead
       } else if (e instanceof ApiError && e.status === 409 && (e.code === 'NO_BASE_RESUME' || e.code === 'NAME_MISMATCH' || e.code === 'FORMATTING_ISSUES')) {
         // The base resume can't be used yet: ask what to do (upload, use another, fix, or create anyway).
-        setPrompt({ kind: e.code, type: (e.details?.positionType as PositionType) ?? type ?? 'software_developer', message: e.message });
+        const refused = (e.details?.positionType as PositionType | undefined) ?? opts.resumeCategory ?? type;
+        if (refused) setPrompt({ kind: e.code, type: refused, message: e.message, opts });
+        else setError(e.message);
       } else {
         setError(e instanceof Error ? e.message : 'Could not create the documents');
       }
@@ -277,7 +281,7 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         <div className="workspace-title">
           <h2>{job.positionName}</h2>
           <p className="muted">{job.companyName}{job.location ? ` · ${job.location}` : ''} · via {siteLabel(job.website)}</p>
-          <MissingResumeTag job={job} />
+          <MissingResumeTag job={{ ...job, skipResumeTypeWarning: skipTypeWarning }} />
         </div>
         <div className="job-ratings">
           <RatingBadge kind="fraud" value={job.fraudRating} />
@@ -326,7 +330,13 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         </div>
       )}
 
-      <GenerationPrompt jobId={job.id} prompt={prompt} onClose={() => setPrompt(null)} onCreate={(opts) => void generate(opts)} />
+      <GenerationPrompt
+        jobId={job.id}
+        prompt={prompt}
+        onClose={() => setPrompt(null)}
+        onCreate={(opts) => void generate(opts)}
+        onSkipSaved={() => setSkipTypeWarning(true)}
+      />
 
       {error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>}
 

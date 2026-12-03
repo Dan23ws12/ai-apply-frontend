@@ -41,7 +41,11 @@ export function ChipInput({
 
   useEffect(() => () => window.clearTimeout(undoTimer.current), []);
 
+  const inputRef = useRef<HTMLInputElement>(null);
+  const busyRef = useRef(false); // a second Enter while a save is in flight is ignored
+
   const add = async (raw: string[]) => {
+    if (busyRef.current) return;
     const seen = new Set(items.map((i) => i.toLowerCase()));
     const fresh: string[] = [];
     for (const item of raw) {
@@ -62,6 +66,7 @@ export function ChipInput({
       setError(`A list can have at most ${MAX_CHIPS} items.`);
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -71,11 +76,14 @@ export function ChipInput({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not add that');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const remove = async (item: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -87,8 +95,10 @@ export function ChipInput({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove that');
     } finally {
+      busyRef.current = false;
       setBusy(false);
       setArmed(false);
+      inputRef.current?.focus(); // keyboard users stay in the list (the × they used is gone)
     }
   };
 
@@ -114,7 +124,10 @@ export function ChipInput({
     if (e.key === 'Backspace' && !text && items.length) {
       e.preventDefault();
       if (armed) void remove(items[items.length - 1]!);
-      else setArmed(true);
+      else {
+        setArmed(true);
+        setAnnounce(`${items[items.length - 1]} selected. Press Backspace again to remove it.`);
+      }
       return;
     }
     if (armed) setArmed(false);
@@ -143,6 +156,7 @@ export function ChipInput({
           ))}
         </ul>
         <input
+          ref={inputRef}
           id={inputId}
           list={listId}
           value={text}
@@ -155,7 +169,8 @@ export function ChipInput({
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           onBlur={() => setArmed(false)}
-          disabled={busy && !text}
+          readOnly={busy} /* not disabled: disabling the focused input would drop keyboard focus */
+          aria-busy={busy}
           aria-describedby={hint ? `${inputId}-hint` : undefined}
         />
         <datalist id={listId}>
@@ -173,7 +188,7 @@ export function ChipInput({
         <div className="banner banner-info chip-undo" role="status">
           <span>Removed “{undo}”.</span>
           <div className="banner-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => { const u = undo; setUndo(null); void add([u]); }}>Undo</button>
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { const u = undo; setUndo(null); void add([u]); }}>Undo</button>
           </div>
         </div>
       )}

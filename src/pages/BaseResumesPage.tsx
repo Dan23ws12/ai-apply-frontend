@@ -85,8 +85,10 @@ function BaseResumeCard({ type, status }: { type: PositionType; status?: BaseRes
   };
 
   const upload = (file: File | undefined) => {
-    if (!file) return;
+    if (!file || busy) return; // one upload at a time per card
     setReport(null);
+    setMessage(null);
+    setError(null);
     if (!/\.(pdf|docx)$/i.test(file.name)) {
       setError('Choose a PDF or a Word document (.docx).');
       return;
@@ -160,6 +162,7 @@ function BaseResumeCard({ type, status }: { type: PositionType; status?: BaseRes
 
       {reviewing && status?.uploaded && (
         <FormattingReviewPanel
+          key={status.sha256 /* a new upload, restore or fix loads a fresh review */}
           type={type}
           onClose={() => setReviewing(false)}
           onDone={(m) => { setReviewing(false); setMessage(m); void refresh(); }}
@@ -171,8 +174,9 @@ function BaseResumeCard({ type, status }: { type: PositionType; status?: BaseRes
         role="button"
         tabIndex={0}
         aria-label={`${status?.uploaded ? 'Replace' : 'Upload'} your ${label} base resume`}
-        onClick={() => fileInput.current?.click()}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.current?.click(); } }}
+        aria-disabled={!!busy}
+        onClick={() => { if (!busy) fileInput.current?.click(); }}
+        onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !busy) { e.preventDefault(); fileInput.current?.click(); } }}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}

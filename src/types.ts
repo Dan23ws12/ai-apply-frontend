@@ -275,6 +275,8 @@ export interface FormattingReview {
   issues: FormattingIssue[];
   notes: string[];
   current_font: string | null;
+  /** The document's sizes as they are (pt), for rows that aren't being changed. */
+  current_sizes?: { name_size: number | null; heading_size: number | null; text_size: number | null };
   font_choices: string[];
   limits: { name: [number, number]; heading: [number, number]; text: [number, number]; min_heading_gap: number; step: number };
 }

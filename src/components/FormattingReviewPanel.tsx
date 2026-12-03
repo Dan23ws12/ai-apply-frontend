@@ -34,11 +34,13 @@ const GLYPH = { round: '•', dash: '–', square: '▪' } as const;
 function suggested(review: FormattingReview): Values {
   const pick = <T,>(id: FormattingIssue['id'], fallback: T): T =>
     (review.issues.find((i) => i.id === id)?.suggested as T | undefined) ?? fallback;
+  // Rows without an issue start at the document's real sizes, so the size rules compare real values.
+  const cur = review.current_sizes;
   return {
     font: pick('font', review.current_font ?? review.font_choices[0] ?? 'Calibri'),
-    nameSize: pick('name_size', 18),
-    headingSize: pick('heading_size', 12),
-    textSize: pick('text_size', 10.5),
+    nameSize: pick('name_size', cur?.name_size ?? 18),
+    headingSize: pick('heading_size', cur?.heading_size ?? 12),
+    textSize: pick('text_size', cur?.text_size ?? 10.5),
     bulletStyle: pick('bullet_style', 'round'),
     dateStyle: pick('date_style', 'short'),
     experienceOrder: pick('experience_order', true),
@@ -61,13 +63,14 @@ function found(issue: FormattingIssue): string {
 }
 
 function Stepper({
-  value, onChange, min, max, label, invalid,
-}: { value: number; onChange: (v: number) => void; min: number; max: number; label: string; invalid: boolean }) {
+  value, onChange, min, max, label, invalid, disabled,
+}: { value: number; onChange: (v: number) => void; min: number; max: number; label: string; invalid: boolean; disabled?: boolean }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
   const commit = (raw: string) => {
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return setText(String(value));
+    // An empty box or something that isn't a number goes back to the last value; "10,5" means 10.5.
+    const n = Number(raw.trim().replace(',', '.'));
+    if (!raw.trim() || !Number.isFinite(n)) return setText(String(value));
     // Rounded to the nearest 0.5 and kept in range: Word stores sizes in half points.
     const v = Math.min(max, Math.max(min, Math.round(n * 2) / 2));
     onChange(v);
@@ -75,10 +78,10 @@ function Stepper({
   };
   return (
     <span className={`stepper${invalid ? ' is-invalid' : ''}`}>
-      <button type="button" aria-label={`Decrease ${label}`} disabled={value <= min} onClick={() => onChange(Math.max(min, value - 0.5))}>−</button>
-      <input aria-label={`${label} in points`} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} onBlur={(e) => commit(e.target.value)}
+      <button type="button" aria-label={`Decrease ${label}`} disabled={disabled || value <= min} onClick={() => onChange(Math.max(min, value - 0.5))}>−</button>
+      <input aria-label={`${label} in points`} inputMode="decimal" value={text} disabled={disabled} onChange={(e) => setText(e.target.value)} onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit((e.target as HTMLInputElement).value); } }} />
-      <button type="button" aria-label={`Increase ${label}`} disabled={value >= max} onClick={() => onChange(Math.min(max, value + 0.5))}>+</button>
+      <button type="button" aria-label={`Increase ${label}`} disabled={disabled || value >= max} onClick={() => onChange(Math.min(max, value + 0.5))}>+</button>
     </span>
   );
 }
@@ -94,8 +97,9 @@ export function FormattingReviewPanel({
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<{ field: keyof Values; message: string } | null>(null);
 
-  const load = async () => {
-    setError(null);
+  /** Loads (or reloads) the review. `message` is shown after the reload, e.g. why it was reloaded. */
+  const load = async (message: string | null = null) => {
+    setError(message);
     try {
       const r = await getFormattingReview(type);
       setReview(r.formatting);
@@ -117,10 +121,15 @@ export function FormattingReviewPanel({
   const ruleError = useMemo((): { field: keyof Values; message: string } | null => {
     if (!values || !review) return null;
     const gap = review.limits.min_heading_gap;
-    if ((active('heading_size') || active('text_size')) && values.headingSize < values.textSize + gap) {
+    // Rows not being changed keep the document's real size.
+    const cur = review.current_sizes;
+    const size = (id: 'name_size' | 'heading_size' | 'text_size', k: 'nameSize' | 'headingSize' | 'textSize') =>
+      active(id) ? values[k] : (cur?.[id] ?? values[k]);
+    const name = size('name_size', 'nameSize'), heading = size('heading_size', 'headingSize'), text = size('text_size', 'textSize');
+    if ((active('heading_size') || active('text_size')) && heading < text + gap) {
       return { field: active('heading_size') ? 'headingSize' : 'textSize', message: `Section headings must be at least ${gap}pt larger than the section text.` };
     }
-    if ((active('name_size') || active('heading_size')) && values.nameSize <= values.headingSize) {
+    if ((active('name_size') || active('heading_size')) && name <= heading) {
       return { field: active('name_size') ? 'nameSize' : 'headingSize', message: 'Your name must be larger than the section headings.' };
     }
     return null;
@@ -151,8 +160,7 @@ export function FormattingReviewPanel({
         : res.applied?.length ? res.applied.join('. ') + '.' : 'Nothing was changed.');
     } catch (e) {
       if (e instanceof ApiError && e.code === 'STALE_REVIEW') {
-        setError(e.message);
-        await load();
+        await load(e.message); // reload, and say why the values changed
       } else if (e instanceof ApiError && typeof e.details?.field === 'string' && SERVER_FIELD[e.details.field]) {
         setFieldError({ field: SERVER_FIELD[e.details.field]!, message: e.message });
       } else {
@@ -181,11 +189,11 @@ export function FormattingReviewPanel({
           </select>
         );
       case 'name_size':
-        return <Stepper label="Name size" value={values.nameSize} min={lim.name[0]} max={lim.name[1]} invalid={!!rowError(k)} onChange={(v) => set('nameSize', v)} />;
+        return <Stepper label="Name size" value={values.nameSize} min={lim.name[0]} max={lim.name[1]} invalid={!!rowError(k)} disabled={disabled} onChange={(v) => set('nameSize', v)} />;
       case 'heading_size':
-        return <Stepper label="Section heading size" value={values.headingSize} min={lim.heading[0]} max={lim.heading[1]} invalid={!!rowError(k)} onChange={(v) => set('headingSize', v)} />;
+        return <Stepper label="Section heading size" value={values.headingSize} min={lim.heading[0]} max={lim.heading[1]} invalid={!!rowError(k)} disabled={disabled} onChange={(v) => set('headingSize', v)} />;
       case 'text_size':
-        return <Stepper label="Section text size" value={values.textSize} min={lim.text[0]} max={lim.text[1]} invalid={!!rowError(k)} onChange={(v) => set('textSize', v)} />;
+        return <Stepper label="Section text size" value={values.textSize} min={lim.text[0]} max={lim.text[1]} invalid={!!rowError(k)} disabled={disabled} onChange={(v) => set('textSize', v)} />;
       case 'bullet_style':
         return (
           <select aria-label="Bullet style" value={values.bulletStyle} disabled={disabled} onChange={(e) => set('bulletStyle', e.target.value as Values['bulletStyle'])}>

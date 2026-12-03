@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 /**
  * A modal dialog (native <dialog>: focus is trapped and Escape closes it). Closing by Escape or
@@ -8,6 +8,7 @@ export function Dialog({
   open, title, children, actions, onClose,
 }: { open: boolean; title: string; children: ReactNode; actions: ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId(); // unique per dialog: a page can hold several
 
   useEffect(() => {
     const d = ref.current;
@@ -20,14 +21,14 @@ export function Dialog({
     <dialog
       ref={ref}
       className="dialog"
-      aria-labelledby="dialog-title"
+      aria-labelledby={titleId}
       onClose={onClose}
       onClick={(e) => {
         if (e.target === ref.current) onClose(); // the backdrop
       }}
     >
       <div className="dialog-body">
-        <h2 id="dialog-title" className="section-title">{title}</h2>
+        <h2 id={titleId} className="section-title">{title}</h2>
         {children}
         <div className="dialog-actions">{actions}</div>
       </div>

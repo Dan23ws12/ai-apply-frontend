@@ -719,11 +719,28 @@ export async function restoreBaseResume(type: PositionType, versionId: string): 
   return request(`/api/base-resumes/${type}/previous/${encodeURIComponent(versionId)}/restore`, json('POST'));
 }
 
+/**
+ * The download name from Content-Disposition: filename*=UTF-8''… first (non-ASCII names), then
+ * filename="…" or filename=…; a generic name otherwise.
+ */
+function fileNameFrom(header: string, type: PositionType, original: boolean): string {
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header)?.[1];
+  if (star) {
+    try {
+      return decodeURIComponent(star.trim());
+    } catch {
+      /* fall through */
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]+)"/.exec(header)?.[1] ?? /filename\s*=\s*([^;]+)/.exec(header)?.[1]?.trim();
+  return plain || `${type} base resume${original ? '' : '.docx'}`;
+}
+
 /** Saves the current base resume (or the original upload) through the browser. */
 export async function downloadBaseResume(type: PositionType, original = false): Promise<void> {
   if (USE_MOCKS) return;
   const res = await send(`/api/base-resumes/${type}/file${original ? '?original=1' : ''}`);
-  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'base resume';
+  const name = fileNameFrom(res.headers.get('content-disposition') ?? '', type, original);
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement('a');
   a.href = url;
