@@ -54,3 +54,19 @@ const EXTRA_LABELS: Record<string, string> = {
 export function labelFor<T extends string>(options: Option<T>[], value: string): string {
   return options.find((o) => o.value === value)?.label ?? EXTRA_LABELS[value] ?? value;
 }
+
+/**
+ * Suggestions while typing a skill (the chip input's datalist), so names stay consistent
+ * ("PostgreSQL", not "postgress"). Anything else can still be typed.
+ */
+export const SKILL_SUGGESTIONS = [
+  'Python', 'JavaScript', 'TypeScript', 'Java', 'C#', 'C++', 'Go', 'Ruby', 'PHP', 'Kotlin', 'Swift', 'R', 'SQL',
+  'HTML', 'CSS', 'React (React.js, ReactJS)', 'Angular', 'Vue.js', 'Next.js', 'Node.js', 'Express', 'Django', 'Flask',
+  'FastAPI', 'Spring Boot', '.NET', 'REST APIs', 'GraphQL', 'PostgreSQL', 'MySQL', 'SQL Server', 'MongoDB', 'Redis',
+  'Docker', 'Kubernetes', 'AWS', 'Azure', 'Google Cloud', 'Terraform', 'CI/CD', 'GitHub Actions', 'Git', 'GitHub',
+  'Jira', 'Confluence', 'Agile', 'Scrum', 'Linux', 'Bash', 'Excel', 'Power BI', 'Tableau', 'Looker', 'pandas',
+  'NumPy', 'scikit-learn', 'Apache Spark', 'Airflow', 'dbt', 'Snowflake', 'BigQuery', 'ETL', 'Data modelling',
+  'Statistics', 'A/B testing', 'Requirements gathering', 'User stories', 'Process mapping', 'BPMN', 'UML', 'Visio',
+  'Stakeholder management', 'Microsoft Office', 'Word', 'Outlook', 'PowerPoint', 'Google Workspace', 'QuickBooks',
+  'Salesforce', 'HubSpot', 'Customer service', 'Data entry', 'Scheduling', 'Bookkeeping', 'Cash handling',
+];

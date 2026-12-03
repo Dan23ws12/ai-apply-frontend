@@ -122,6 +122,10 @@ export interface Job {
   ratingInProgress?: boolean;
   /** True while the resume and cover letter are being created. */
   documentsInProgress?: boolean;
+  /** What kind of job this is (from the title, else the match rating); null when unknown. */
+  positionType?: PositionType | null;
+  /** "Don't ask again for this job" was chosen in the "no base resume for this type" warning. */
+  skipResumeTypeWarning?: boolean;
 }
 
 export interface SearchRunRef {
@@ -198,4 +202,96 @@ export interface AppliedJob {
   job: Job;
   appliedAt: string;
   documents: ApplicationDocuments;
+}
+
+// ---------- Base resumes and skills lists (docs/base-resume-uploads-plan.md) ----------
+
+export type PositionType = 'software_developer' | 'data_analyst' | 'business_analyst' | 'non_it';
+export const POSITION_TYPES: PositionType[] = ['software_developer', 'data_analyst', 'business_analyst', 'non_it'];
+export const POSITION_LABELS: Record<PositionType, string> = {
+  software_developer: 'Software developer',
+  data_analyst: 'Data analyst',
+  business_analyst: 'Business analyst',
+  non_it: 'Non-IT',
+};
+
+export type FormattingStatus = 'OK' | 'HAS_ISSUES' | 'KEPT_AS_IS' | 'UNKNOWN';
+
+export interface PreviousBaseResume {
+  id: string;
+  file_name?: string | null;
+  original_type?: string | null;
+  uploaded_at?: string | null;
+  /** replaced | deleted */
+  reason?: string | null;
+  removed_at?: string | null;
+  restorable_until?: string | null;
+}
+
+export interface BaseResumeStatus {
+  position_type: PositionType;
+  label: string;
+  uploaded: boolean;
+  file_name?: string;
+  original_type?: 'pdf' | 'docx' | null;
+  uploaded_at?: string | null;
+  sha256?: string;
+  formatting_status?: FormattingStatus | null;
+  name_mismatch?: boolean;
+  notes?: string[];
+  auto_fixes?: string[];
+  previous: PreviousBaseResume[];
+}
+
+export interface CheckStage {
+  id: 'file' | 'text' | 'layout' | 'name' | 'contact' | 'sections';
+  label: string;
+  status: 'passed' | 'failed' | 'not_checked';
+  errors: { message: string; section?: string; line?: string }[];
+}
+
+export interface CheckReport {
+  accepted: boolean;
+  failed_stage: CheckStage['id'] | null;
+  stages: CheckStage[];
+  auto_fixes: string[];
+  notes: string[];
+  original_type?: 'pdf' | 'docx' | null;
+}
+
+export interface FormattingIssue {
+  id: 'text_size' | 'heading_size' | 'name_size' | 'font' | 'bullet_style' | 'experience_order' | 'date_style'
+    | 'rename_career_history' | 'split_bullets';
+  label: string;
+  found: unknown;
+  suggested: unknown;
+  severity?: 'strong' | 'normal';
+  message?: string | null;
+  not_bold?: string[];
+}
+
+export interface FormattingReview {
+  has_issues: boolean;
+  issues: FormattingIssue[];
+  notes: string[];
+  current_font: string | null;
+  font_choices: string[];
+  limits: { name: [number, number]; heading: [number, number]; text: [number, number]; min_heading_gap: number; step: number };
+}
+
+export interface FormattingChoices {
+  font?: string;
+  nameSize?: number;
+  headingSize?: number;
+  textSize?: number;
+  bulletStyle?: 'round' | 'dash' | 'square';
+  dateStyle?: 'short' | 'long';
+  experienceOrder?: boolean;
+  renameCareerHistory?: boolean;
+  splitBullets?: number[];
+}
+
+export interface SkillsLists {
+  all_positions: string[];
+  by_position_type: Record<PositionType, string[]>;
 }

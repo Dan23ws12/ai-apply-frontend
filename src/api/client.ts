@@ -1,7 +1,13 @@
 import type {
   AppliedJob,
   ApplicationDocuments,
+  BaseResumeStatus,
+  CheckReport,
   DocumentKind,
+  FormattingChoices,
+  FormattingReview,
+  PositionType,
+  SkillsLists,
   GeneratedDocument,
   Job,
   JobSearchRequest,
@@ -35,9 +41,23 @@ export class ApiError extends Error {
    * @param retryAfterSeconds From the Retry-After header on 429 (rate limited): seconds until
    * the request can be tried again. The message already says how long to wait.
    * @param reason The API's `details.reason`, when it gives one (e.g. "documents_in_progress").
+   * @param details The API's whole `details` object (e.g. { code: "FORMATTING_ISSUES", positionType }
+   * or { report } for a rejected base resume).
    */
-  constructor(public status: number, message: string, public retryAfterSeconds?: number, public reason?: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public retryAfterSeconds?: number,
+    public reason?: string,
+    public details?: Record<string, unknown>,
+  ) {
     super(message);
+  }
+
+  /** details.code, e.g. NO_BASE_RESUME, NAME_MISMATCH, FORMATTING_ISSUES, STALE_REVIEW. */
+  get code(): string | undefined {
+    const c = this.details?.code;
+    return typeof c === 'string' ? c : undefined;
   }
 }
 
@@ -78,9 +98,11 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     const retryAfter = Number(res.headers.get('retry-after'));
-    const reason = (body as { details?: { reason?: unknown } })?.details?.reason;
+    const details = (body as { details?: unknown })?.details;
+    const detailsObj = details && typeof details === 'object' && !Array.isArray(details) ? (details as Record<string, unknown>) : undefined;
+    const reason = detailsObj?.reason;
     throw new ApiError(res.status, errorMessage(body, res.status), retryAfter > 0 ? retryAfter : undefined,
-      typeof reason === 'string' ? reason : undefined);
+      typeof reason === 'string' ? reason : undefined, detailsObj);
   }
   return res;
 }
@@ -351,6 +373,8 @@ interface JobView {
   ratingBlockedUntil?: string | null;
   ratingInProgress?: boolean;
   dismissedAt?: string | null;
+  positionType?: PositionType | null;
+  skipResumeTypeWarning?: boolean;
   createdAt: string;
 }
 
@@ -386,6 +410,8 @@ function fromJobView(v: JobView): Job {
     ratingBlockedUntil: v.ratingBlockedUntil ?? null,
     ratingInProgress: v.ratingInProgress ?? false,
     dismissedAt: v.dismissedAt ?? null,
+    positionType: v.positionType ?? null,
+    skipResumeTypeWarning: v.skipResumeTypeWarning ?? false,
   };
 }
 
@@ -564,11 +590,18 @@ export async function getDocuments(job: Job): Promise<ApplicationDocuments> {
   return request(`/api/jobs/${job.id}/documents`);
 }
 
-/** Asks the AI to write the resume and cover letter now (takes a little while). */
-export async function generateDocuments(jobId: string): Promise<void> {
+/**
+ * Asks the AI to write the resume and cover letter now (takes a little while). A 409 ApiError with
+ * code NO_BASE_RESUME / NAME_MISMATCH / FORMATTING_ISSUES means the base resume can't be used yet:
+ * the page asks the user and may retry with `resumeCategory` or `acknowledgeFormatting`.
+ */
+export async function generateDocuments(
+  jobId: string,
+  opts: { resumeCategory?: PositionType; acknowledgeFormatting?: boolean } = {},
+): Promise<void> {
   if (USE_MOCKS) return delay(1200);
   try {
-    await request(`/api/jobs/${jobId}/documents`, json('POST'));
+    await request(`/api/jobs/${jobId}/documents`, json('POST', opts));
   } catch (err) {
     // The API answers 500 "Internal server error" when its AI service can't be reached.
     // A 504 is the creation time limit; its message says so.
@@ -608,4 +641,175 @@ export async function removeUploadedDocument(jobId: string, kind: DocumentKind):
 
 function capitalize(s: string) {
   return s ? s[0]!.toUpperCase() + s.slice(1) : s;
+}
+
+// ---------- Base resumes (docs/base-resume-uploads-plan.md) ----------
+
+/** What the upload accepts; the backend checks the contents too. */
+export const BASE_RESUME_ACCEPT = '.pdf,.docx';
+export const BASE_RESUME_MAX_BYTES = 10 * 1024 * 1024;
+
+// Mock mode keeps uploads in memory for this tab, accepted as they are.
+const mockBaseResumes: Partial<Record<PositionType, BaseResumeStatus>> = {};
+const mockSkills: SkillsLists = {
+  all_positions: [],
+  by_position_type: { software_developer: [], data_analyst: [], business_analyst: [], non_it: [] },
+};
+const MOCK_LABELS: Record<PositionType, string> = {
+  software_developer: 'Software developer', data_analyst: 'Data analyst', business_analyst: 'Business analyst', non_it: 'Non-IT',
+};
+
+function mockStatus(): BaseResumeStatus[] {
+  return (Object.keys(MOCK_LABELS) as PositionType[]).map(
+    (t) => mockBaseResumes[t] ?? { position_type: t, label: MOCK_LABELS[t], uploaded: false, previous: [] },
+  );
+}
+
+export async function getBaseResumes(): Promise<BaseResumeStatus[]> {
+  if (USE_MOCKS) return mockStatus();
+  return (await request<{ baseResumes: BaseResumeStatus[] }>('/api/base-resumes')).baseResumes;
+}
+
+export interface UploadResult {
+  /** false with unchanged=true: the same file as the current one, nothing saved. */
+  saved?: boolean;
+  unchanged?: boolean;
+  message?: string;
+  report?: CheckReport;
+  formatting?: FormattingReview;
+  base_resume?: BaseResumeStatus;
+}
+
+/**
+ * Uploads a base resume for a position type. Throws ApiError 422 with details.report when the
+ * file isn't accepted (the failed stage and what to fix).
+ */
+export async function uploadBaseResume(type: PositionType, file: File): Promise<UploadResult> {
+  if (USE_MOCKS) {
+    await delay(600);
+    const isPdf = /\.pdf$/i.test(file.name);
+    const item: BaseResumeStatus = {
+      position_type: type, label: MOCK_LABELS[type], uploaded: true, file_name: file.name,
+      original_type: isPdf ? 'pdf' : 'docx', uploaded_at: new Date().toISOString(),
+      // Mock mode: a file named "...messy..." gets sample formatting issues, to try the review.
+      formatting_status: /messy/i.test(file.name) ? 'HAS_ISSUES' : 'OK',
+      notes: isPdf ? ['Your PDF was rebuilt as a plain Word layout, so its fonts and layout were not kept.'] : [],
+      auto_fixes: [], previous: mockBaseResumes[type]?.uploaded
+        ? [{ id: `${Date.now()}`, file_name: mockBaseResumes[type]!.file_name, reason: 'replaced', restorable_until: new Date(Date.now() + 7 * 864e5).toISOString() }]
+        : [],
+    };
+    mockBaseResumes[type] = item;
+    return { saved: true, base_resume: item, report: { accepted: true, failed_stage: null, stages: [], auto_fixes: [], notes: item.notes ?? [] } };
+  }
+  const form = new FormData();
+  form.append('file', file);
+  return request(`/api/base-resumes/${type}`, { method: 'PUT', body: form });
+}
+
+export async function deleteBaseResume(type: PositionType): Promise<void> {
+  if (USE_MOCKS) {
+    delete mockBaseResumes[type];
+    return delay(200);
+  }
+  await request(`/api/base-resumes/${type}`, json('DELETE'));
+}
+
+export async function restoreBaseResume(type: PositionType, versionId: string): Promise<UploadResult> {
+  if (USE_MOCKS) return delay(300).then(() => ({}));
+  return request(`/api/base-resumes/${type}/previous/${encodeURIComponent(versionId)}/restore`, json('POST'));
+}
+
+/** Saves the current base resume (or the original upload) through the browser. */
+export async function downloadBaseResume(type: PositionType, original = false): Promise<void> {
+  if (USE_MOCKS) return;
+  const res = await send(`/api/base-resumes/${type}/file${original ? '?original=1' : ''}`);
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'base resume';
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export async function getFormattingReview(type: PositionType): Promise<{ formatting: FormattingReview; sha256: string; kept_as_is: boolean }> {
+  if (USE_MOCKS) {
+    const messy = mockBaseResumes[type]?.formatting_status === 'HAS_ISSUES';
+    return {
+      formatting: {
+        has_issues: messy,
+        issues: messy ? [
+          { id: 'heading_size', label: 'Section headings', found: [12, 13, 14], suggested: 14 },
+          { id: 'text_size', label: 'Section text', found: [10.5, 11], suggested: 11 },
+          { id: 'font', label: 'Font', found: ['Calibri', 'Arial'], suggested: 'Calibri' },
+          { id: 'experience_order', label: 'Experience order', found: ['WORK EXPERIENCE'], suggested: true, message: "Entries in WORK EXPERIENCE aren't newest first." },
+        ] : [],
+        notes: [], current_font: 'Calibri',
+        font_choices: ['Calibri', 'Aptos', 'Arial', 'Cambria', 'Georgia', 'Garamond', 'Times New Roman', 'Verdana', 'Tahoma'],
+        limits: { name: [14, 28], heading: [10.5, 18], text: [9, 12], min_heading_gap: 0.5, step: 0.5 },
+      },
+      sha256: '0'.repeat(64), kept_as_is: false,
+    };
+  }
+  return request(`/api/base-resumes/${type}/formatting`);
+}
+
+/**
+ * Applies the chosen values, keeps the resume as is, or undoes the fixes. 422 with details.field
+ * when a value breaks a rule; 409 code STALE_REVIEW when the resume changed since the review.
+ */
+export async function applyFormatting(
+  type: PositionType,
+  sha256: string,
+  choices: FormattingChoices & { keepAsIs?: boolean; undo?: boolean },
+): Promise<{ applied?: string[]; formatting?: FormattingReview; base_resume?: BaseResumeStatus }> {
+  if (USE_MOCKS) {
+    await delay(300);
+    const item = mockBaseResumes[type];
+    if (item) item.formatting_status = choices.keepAsIs ? 'KEPT_AS_IS' : choices.undo ? 'HAS_ISSUES' : 'OK';
+    return { applied: Object.keys(choices).filter((k) => k !== 'keepAsIs' && k !== 'undo').map((k) => `Changed ${k}`) };
+  }
+  return request(`/api/base-resumes/${type}/formatting`, json('POST', { sha256, ...choices }));
+}
+
+/** Position types whose base resume wouldn't match this name (warning before saving a new name). */
+export async function baseResumeNamePreview(firstName: string, lastName: string): Promise<PositionType[]> {
+  if (USE_MOCKS) return [];
+  const q = new URLSearchParams({ firstName, lastName });
+  return (await request<{ mismatched: PositionType[] }>(`/api/base-resumes/name-preview?${q}`)).mismatched;
+}
+
+/** "Don't ask again for this job" in the "no base resume for this position type" warning. */
+export async function setSkipResumeTypeWarning(jobId: string, skip: boolean): Promise<void> {
+  if (USE_MOCKS) return;
+  await request(`/api/jobs/${jobId}/resume-type-warning`, json('PUT', { skip }));
+}
+
+// ---------- Skills lists ----------
+
+export async function getSkills(): Promise<SkillsLists> {
+  if (USE_MOCKS) return structuredClone(mockSkills);
+  return request('/api/skills');
+}
+
+/** Adds items to one list (positionType null = all position types). Returns that list. */
+export async function addSkills(positionType: PositionType | null, items: string[]): Promise<string[]> {
+  if (USE_MOCKS) {
+    const list = positionType ? mockSkills.by_position_type[positionType] : mockSkills.all_positions;
+    for (const i of items) if (!list.some((x) => x.toLowerCase() === i.toLowerCase())) list.push(i);
+    return [...list];
+  }
+  return (await request<{ items: string[] }>('/api/skills', json('POST', { positionType, items }))).items;
+}
+
+/** Removes one item from one list. Returns that list. */
+export async function removeSkill(positionType: PositionType | null, item: string): Promise<string[]> {
+  if (USE_MOCKS) {
+    const key = item.toLowerCase();
+    if (positionType) mockSkills.by_position_type[positionType] = mockSkills.by_position_type[positionType].filter((x) => x.toLowerCase() !== key);
+    else mockSkills.all_positions = mockSkills.all_positions.filter((x) => x.toLowerCase() !== key);
+    return positionType ? [...mockSkills.by_position_type[positionType]] : [...mockSkills.all_positions];
+  }
+  const q = new URLSearchParams({ item, ...(positionType ? { positionType } : {}) });
+  return (await request<{ items: string[] }>(`/api/skills?${q}`, json('DELETE'))).items;
 }

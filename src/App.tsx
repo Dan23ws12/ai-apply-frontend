@@ -15,6 +15,8 @@ import { PastJobsPage } from './pages/PastJobsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SavedJobsPage } from './pages/SavedJobsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { BaseResumesPage } from './pages/BaseResumesPage';
+import { BaseResumesProvider } from './context/BaseResumesContext';
 
 // Chart.js is only needed here, so this page is loaded on demand.
 const SpendingPage = lazy(() => import('./pages/SpendingPage').then((m) => ({ default: m.SpendingPage })));
@@ -25,6 +27,7 @@ export default function App() {
       <SettingsProvider>
         <JobsProvider>
           <JobSitesProvider>
+          <BaseResumesProvider>
           <BrowserRouter>
             <Routes>
               <Route element={<AuthLayout />}>
@@ -44,12 +47,14 @@ export default function App() {
                 <Route path="/applications" element={<JobApplicationsPage />} />
                 <Route path="/applications/:jobId" element={<JobApplicationsPage />} />
                 <Route path="/job-site-accounts" element={<JobSiteAccountsPage />} />
+                <Route path="/base-resumes" element={<BaseResumesPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </BrowserRouter>
+          </BaseResumesProvider>
           </JobSitesProvider>
         </JobsProvider>
       </SettingsProvider>
