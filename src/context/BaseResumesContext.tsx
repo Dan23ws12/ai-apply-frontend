@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getBaseResumes } from '../api/client';
 import type { BaseResumeStatus, PositionType } from '../types';
 import { useAuth } from './AuthContext';
@@ -23,29 +23,47 @@ const BaseResumesContext = createContext<BaseResumesContextValue | null>(null);
 
 export function BaseResumesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const [resumes, setResumes] = useState<BaseResumeStatus[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const userId = user?.id ?? null;
+  // The last load, and whose it was: another user's resumes are never shown (sign-out, sign-in).
+  const [loaded, setLoaded] = useState<{ userId: string; resumes: BaseResumeStatus[]; error: string | null } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const current = useRef(userId);
+  useEffect(() => { current.current = userId; }, [userId]);
 
-  const refresh = useCallback(async () => {
-    if (!user) {
-      setResumes([]);
-      return;
-    }
-    setLoading(true);
+  // State is only set after the request, so loading doesn't trigger extra renders from the effect.
+  const load = useCallback(async (id: string) => {
+    let next: { resumes?: BaseResumeStatus[]; error: string | null };
     try {
-      setResumes(await getBaseResumes());
-      setError(null);
+      next = { resumes: await getBaseResumes(), error: null };
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load your base resumes');
-    } finally {
-      setLoading(false);
+      next = { error: e instanceof Error ? e.message : 'Could not load your base resumes' };
     }
-  }, [user]);
+    if (current.current !== id) return; // signed out or switched user meanwhile
+    setLoaded((prev) => ({
+      userId: id,
+      resumes: next.resumes ?? (prev?.userId === id ? prev.resumes : []),
+      error: next.error,
+    }));
+  }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (userId) void load(userId);
+  }, [userId, load]);
+
+  const refresh = useCallback(async () => {
+    if (!userId) return;
+    setRefreshing(true);
+    try {
+      await load(userId);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [userId, load]);
+
+  const mine = userId !== null && loaded?.userId === userId ? loaded : null;
+  const resumes = useMemo(() => mine?.resumes ?? [], [mine]);
+  const loading = userId !== null && (mine === null || refreshing);
+  const error = mine?.error ?? null;
 
   const value = useMemo<BaseResumesContextValue>(() => ({
     resumes,

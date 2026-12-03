@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { ApiError, applyFormatting, getFormattingReview } from '../api/client';
 import type { FormattingChoices, FormattingIssue, FormattingReview, PositionType } from '../types';
@@ -66,7 +66,13 @@ function Stepper({
   value, onChange, min, max, label, invalid, disabled,
 }: { value: number; onChange: (v: number) => void; min: number; max: number; label: string; invalid: boolean; disabled?: boolean }) {
   const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
+  // When the value changes from outside (the − / + buttons, Undo), show it: adjusted while rendering,
+  // not in an effect, so there's no extra render with the old text.
+  const [shownValue, setShownValue] = useState(value);
+  if (value !== shownValue) {
+    setShownValue(value);
+    setText(String(value));
+  }
   const commit = (raw: string) => {
     // An empty box or something that isn't a number goes back to the last value; "10,5" means 10.5.
     const n = Number(raw.trim().replace(',', '.'));
@@ -97,23 +103,32 @@ export function FormattingReviewPanel({
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<{ field: keyof Values; message: string } | null>(null);
 
-  /** Loads (or reloads) the review. `message` is shown after the reload, e.g. why it was reloaded. */
-  const load = async (message: string | null = null) => {
+  const show = useCallback((r: Awaited<ReturnType<typeof getFormattingReview>>, message: string | null) => {
     setError(message);
+    setReview(r.formatting);
+    setSha(r.sha256);
+    setValues(suggested(r.formatting));
+    setSkip(new Set());
+  }, []);
+  const failed = (e: unknown) => setError(e instanceof Error ? e.message : 'Could not load the formatting review');
+
+  /** Reloads the review. `message` is shown after the reload, e.g. why it was reloaded. */
+  const load = async (message: string | null = null) => {
     try {
-      const r = await getFormattingReview(type);
-      setReview(r.formatting);
-      setSha(r.sha256);
-      setValues(suggested(r.formatting));
-      setSkip(new Set());
+      show(await getFormattingReview(type), message);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load the formatting review');
+      failed(e);
     }
   };
+  // The first load, and again when the position type changes (a late answer for another type is ignored).
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [type]);
+    let cancelled = false;
+    getFormattingReview(type).then(
+      (r) => { if (!cancelled) show(r, null); },
+      (e) => { if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load the formatting review'); },
+    );
+    return () => { cancelled = true; };
+  }, [type, show]);
 
   const active = (id: FormattingIssue['id']) => !!review?.issues.some((i) => i.id === id) && !skip.has(id);
 
