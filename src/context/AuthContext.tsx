@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, type ReactN
 import * as api from '../api/client';
 import type { User } from '../types';
 import { usePersistentState } from './usePersistentState';
+import { clearAllDrafts } from '../utils/placementDrafts';
 
 interface AuthContextValue {
   user: User | null;
@@ -56,12 +57,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // End the session on the server too; sign out locally even if that call fails.
     api.logout().catch(() => {});
     api.tokenStore.clear();
+    clearAllDrafts(); // unsaved placement rules (another person may sign in on this tab)
     setUser(null);
   }, [setUser]);
 
   const signOutEverywhere = useCallback(async () => {
     await api.logoutAll();
     api.tokenStore.clear();
+    clearAllDrafts();
     setUser(null);
   }, [setUser]);
 

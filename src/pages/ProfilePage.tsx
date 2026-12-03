@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut } from 'lucide-react';
-import { changePassword, saveProfile } from '../api/client';
+import { baseResumeNamePreview, changePassword, saveProfile } from '../api/client';
+import { useBaseResumes } from '../context/BaseResumesContext';
+import { POSITION_LABELS } from '../types';
 import { PasswordField, SavedNote, SectionCard, TextField } from '../components/FormBits';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
@@ -31,6 +33,7 @@ function ProfileForms() {
 
 function PersonalInfoForm() {
   const { user, updateUser } = useAuth();
+  const { refresh: refreshBaseResumes } = useBaseResumes();
   const { profile, setProfile } = useSettings();
   const [account, setAccount] = useState({ firstName: user?.firstName ?? '', lastName: user?.lastName ?? '' });
   const [draft, setDraft] = useState<UserProfile>(profile);
@@ -52,7 +55,19 @@ function PersonalInfoForm() {
     setBusy(true);
     setError(null);
     try {
+      // A new name: warn first when base resumes still show the old one (plan §17).
+      const renamed = account.firstName.trim() !== (user?.firstName ?? '') || account.lastName.trim() !== (user?.lastName ?? '');
+      if (renamed && account.firstName.trim() && account.lastName.trim()) {
+        const affected = await baseResumeNamePreview(account.firstName.trim(), account.lastName.trim()).catch(() => []);
+        if (affected.length && !window.confirm(
+          `${affected.length} of your base resumes (${affected.map((t) => POSITION_LABELS[t]).join(', ')}) show ` +
+          `"${user?.firstName} ${user?.lastName}". You'll need to upload corrected versions before creating resumes from them. Save the new name?`,
+        )) {
+          return;
+        }
+      }
       await Promise.all([updateUser(account), saveProfile(draft)]);
+      if (renamed) void refreshBaseResumes();
       setProfile(draft);
       setSaved(true);
     } catch (err) {

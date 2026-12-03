@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, Banknote, Briefcase, Building2, Calendar, Exter
 import { dismissJob, getJob, undismissJob } from '../api/client';
 import { ApplyButton, HideJobButton, SaveJobButton } from '../components/JobActions';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
+import { MissingResumeTag } from '../components/JobCard';
 import { EMPLOYMENT_TYPE_OPTIONS, WORK_MODEL_OPTIONS, labelFor } from '../constants';
 import { useJobSites } from '../context/JobSitesContext';
 import { useJobs } from '../context/JobsContext';
@@ -116,6 +117,7 @@ export function JobDetailPage() {
             <span><Calendar size={14} /> Posted {formatDate(job.postedAt)} ({formatRelative(job.postedAt)})</span>
             {hidden && <span className="job-note-hidden"><EyeOff size={14} /> Hidden from Past Jobs</span>}
           </div>
+          <MissingResumeTag job={job} />
         </div>
         <div className="job-actions">
           <HideJobButton job={job} hidden={hidden} busy={hideBusy} onToggle={toggleHidden} />

@@ -6,6 +6,20 @@ import { useJobSites } from '../context/JobSitesContext';
 import type { Job } from '../types';
 import { formatDate, formatRelative } from '../utils/format';
 import { CompanyLogo, RatingBadge } from './JobBits';
+import { useBaseResumes } from '../context/BaseResumesContext';
+import { POSITION_LABELS } from '../types';
+
+/**
+ * "Data analyst job: no data analyst base resume" when the job's position type is known and the
+ * user has no base resume for it (worked out on each render, so it disappears after an upload).
+ */
+export function MissingResumeTag({ job }: { job: Job }) {
+  const { resumes, has } = useBaseResumes();
+  const type = job.positionType;
+  if (!type || !resumes.length || has(type) || job.skipResumeTypeWarning) return null;
+  const label = POSITION_LABELS[type];
+  return <span className="tag tag-warn">{label} job: no {label.toLowerCase()} base resume</span>;
+}
 
 /**
  * One job in a list. Clicking anywhere except the buttons opens the job's detail page.
@@ -40,6 +54,7 @@ export function JobCard({ job, actions, meta }: { job: Job; actions: ReactNode; 
             <span className="tag">{labelFor(EMPLOYMENT_TYPE_OPTIONS, job.employmentType)}</span>
           )}
           <span className="tag tag-muted">{siteLabel(job.website)}</span>
+          <MissingResumeTag job={job} />
         </div>
         {meta && <div className="job-note">{meta}</div>}
       </div>

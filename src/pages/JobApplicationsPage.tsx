@@ -8,7 +8,10 @@ import { downloadDocument } from '../components/DocumentLink';
 import { CompanyLogo, RatingBadge } from '../components/JobBits';
 import { useJobSites } from '../context/JobSitesContext';
 import { useJobs } from '../context/JobsContext';
-import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job } from '../types';
+import type { ApplicationDocuments, DocumentKind, GeneratedDocument, Job, PositionType } from '../types';
+import { useBaseResumes } from '../context/BaseResumesContext';
+import { GenerationPrompt, type GenerateOpts, type GenerationPromptState } from '../components/GenerationPrompt';
+import { MissingResumeTag } from '../components/JobCard';
 import { useJob } from './JobDetailPage';
 import { AppliedJobsTable } from '../components/AppliedJobsTable';
 
@@ -89,6 +92,10 @@ function ApplicationWorkspace({ job }: { job: Job }) {
   const navigate = useNavigate();
   const [docs, setDocs] = useState<ApplicationDocuments | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { resumes, has: hasResume } = useBaseResumes();
+  const [prompt, setPrompt] = useState<GenerationPromptState | null>(null);
+  // "Don't ask again for this job", as saved (the job object passed in isn't refreshed).
+  const [skipTypeWarning, setSkipTypeWarning] = useState(!!job.skipResumeTypeWarning);
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
   /** When this page's own "Create with AI" request started; null when it isn't waiting on one. */
@@ -144,15 +151,26 @@ function ApplicationWorkspace({ job }: { job: Job }) {
 
   const missing = docs !== null && (!docs.resume || !docs.coverLetter);
 
-  const generate = async () => {
+  const generate = async (opts: GenerateOpts = {}) => {
+    // The job looks like a position type the user has no base resume for: ask first (plan §8).
+    const type = job.positionType;
+    if (!opts.skipTypeCheck && !opts.resumeCategory && type && resumes.length && !hasResume(type) && !skipTypeWarning) {
+      setPrompt({ kind: 'missing_type', type, opts });
+      return;
+    }
     setRequestedAt(Date.now());
     setError(null);
     try {
-      await generateDocuments(job.id);
+      await generateDocuments(job.id, { resumeCategory: opts.resumeCategory, acknowledgeFormatting: opts.acknowledgeFormatting });
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.reason === 'documents_in_progress') {
         await load(); // already running (another tab or a search run): show its progress instead
+      } else if (e instanceof ApiError && e.status === 409 && (e.code === 'NO_BASE_RESUME' || e.code === 'NAME_MISMATCH' || e.code === 'FORMATTING_ISSUES')) {
+        // The base resume can't be used yet: ask what to do (upload, use another, fix, or create anyway).
+        const refused = (e.details?.positionType as PositionType | undefined) ?? opts.resumeCategory ?? type;
+        if (refused) setPrompt({ kind: e.code, type: refused, message: e.message, opts });
+        else setError(e.message);
       } else {
         setError(e instanceof Error ? e.message : 'Could not create the documents');
       }
@@ -187,6 +205,7 @@ function ApplicationWorkspace({ job }: { job: Job }) {
         <div className="workspace-title">
           <h2>{job.positionName}</h2>
           <p className="muted">{job.companyName}{job.location ? ` · ${job.location}` : ''} · via {siteLabel(job.website)}</p>
+          <MissingResumeTag job={{ ...job, skipResumeTypeWarning: skipTypeWarning }} />
         </div>
         <div className="job-ratings">
           <RatingBadge kind="fraud" value={job.fraudRating} />
@@ -228,12 +247,20 @@ function ApplicationWorkspace({ job }: { job: Job }) {
               : 'No resume or cover letter has been created for this job yet. Good matches are usually prepared after they’re rated; you can create them now or upload your own.'}
           </span>
           <div className="banner-actions">
-            <button type="button" className="btn btn-primary" onClick={generate}>
+            <button type="button" className="btn btn-primary" onClick={() => void generate()}>
               <Sparkles size={16} /> Create with AI
             </button>
           </div>
         </div>
       )}
+
+      <GenerationPrompt
+        jobId={job.id}
+        prompt={prompt}
+        onClose={() => setPrompt(null)}
+        onCreate={(opts) => void generate(opts)}
+        onSkipSaved={() => setSkipTypeWarning(true)}
+      />
 
       {error && <p className="banner banner-error" role="alert"><AlertCircle size={16} /> {error}</p>}
 
